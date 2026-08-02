@@ -9,6 +9,7 @@ import { SidePanel } from './panel/SidePanel';
 import { Timeline } from './timeline/Timeline';
 import { HistoryView } from './history/HistoryView';
 import { TopBar } from '@/components/TopBar';
+import { useI18n, type I18n } from '@/i18n';
 import { Badge } from '@/components/ui/badge';
 import { Toaster } from '@/components/ui/sonner';
 import { cn } from '@/lib/utils';
@@ -25,11 +26,6 @@ const PINNED_KEY = 'agmon-pinned-projects';
 
 type Theme = 'light' | 'dark';
 type View = 'dashboard' | 'history';
-
-const ANOMALY_TEXT: Record<string, string> = {
-  'cpu-zerada': 'sem uso de CPU há vários minutos — pode estar aguardando input',
-  'ram-crescente': 'uso de RAM crescendo continuamente',
-};
 
 function basename(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean);
@@ -59,6 +55,7 @@ const bootTheme = initialTheme();
 applyTheme(bootTheme);
 
 export default function App(): JSX.Element {
+  const i18n = useI18n();
   const [connected, setConnected] = useState(false);
   const [harnesses, setHarnesses] = useState<HarnessDef[]>([]);
   const [processes, setProcesses] = useState<ProcessNode[]>([]);
@@ -82,6 +79,8 @@ export default function App(): JSX.Element {
   const timelinePanelRef = useRef<ImperativePanelHandle>(null);
   const wsRef = useRef<WsHandle | null>(null);
   const mutedRef = useRef(muted);
+  // Read through a ref so a language switch does not re-create the socket handler.
+  const i18nRef = useRef<I18n>(i18n);
   const labelsRef = useRef(new Map<string, string>());
   const prevAlive = useRef<Set<string> | null>(null);
 
@@ -90,6 +89,10 @@ export default function App(): JSX.Element {
   useEffect(() => {
     mutedRef.current = muted;
   }, [muted]);
+
+  useEffect(() => {
+    i18nRef.current = i18n;
+  }, [i18n]);
 
   const toggleTheme = useCallback((): void => {
     setTheme((prev) => {
@@ -117,7 +120,7 @@ export default function App(): JSX.Element {
 
   const send = useCallback((msg: ClientMsg): void => {
     if (!wsRef.current?.send(msg)) {
-      toast.error('Sem conexão com o backend — tente novamente em instantes.');
+      toast.error(i18nRef.current.t('toasts.disconnected'));
     }
   }, []);
 
@@ -130,10 +133,14 @@ export default function App(): JSX.Element {
       case 'history':
         setHistory(msg.sessions);
         break;
-      case 'ack':
-        if (msg.ok) toast.success(msg.message);
-        else toast.error(msg.message);
+      case 'ack': {
+        const { t, has } = i18nRef.current;
+        const key = `ack.${msg.code}`;
+        const text = has(key) ? t(key, msg.params) : msg.message;
+        if (msg.ok) toast.success(text);
+        else toast.error(text);
         break;
+      }
       case 'snapshot': {
         const now = Date.now();
         for (const p of msg.processes) {
@@ -144,15 +151,16 @@ export default function App(): JSX.Element {
           if (!present.has(key)) firstSeen.current.delete(key);
         }
 
+        const { t, has } = i18nRef.current;
         const alive = new Set(msg.processes.filter((p) => p.endedAt === null).map((p) => p.key));
         const before = prevAlive.current;
         if (before && !mutedRef.current) {
           for (const p of msg.processes) {
             const label = labelsRef.current.get(p.harnessId) ?? p.harnessId;
             if (p.endedAt === null && !before.has(p.key)) {
-              toast(`${label} iniciou · PID ${p.pid}`);
+              toast(t('toasts.started', { harness: label, pid: p.pid }));
             } else if (p.endedAt !== null && before.has(p.key)) {
-              toast(`${label} finalizou · PID ${p.pid}`);
+              toast(t('toasts.ended', { harness: label, pid: p.pid }));
             }
           }
         }
@@ -168,7 +176,14 @@ export default function App(): JSX.Element {
             notifiedAnomalies.current.add(id);
             if (mutedRef.current) continue;
             const label = labelsRef.current.get(p.harnessId) ?? p.harnessId;
-            toast.warning(`${label} · PID ${p.pid}: ${ANOMALY_TEXT[anomaly] ?? anomaly}`);
+            const detailKey = `anomaly.${anomaly}.detail`;
+            toast.warning(
+              t('toasts.anomaly', {
+                harness: label,
+                pid: p.pid,
+                detail: has(detailKey) ? t(detailKey) : anomaly,
+              }),
+            );
           }
         }
         for (const id of notifiedAnomalies.current) {
@@ -355,8 +370,8 @@ export default function App(): JSX.Element {
                 <button
                   type="button"
                   onClick={() => togglePin(path)}
-                  title={pinned ? 'desafixar projeto' : 'fixar projeto'}
-                  aria-label={pinned ? 'desafixar projeto' : 'fixar projeto'}
+                  title={pinned ? i18n.t('projects.unpin') : i18n.t('projects.pin')}
+                  aria-label={pinned ? i18n.t('projects.unpin') : i18n.t('projects.pin')}
                   className="rounded p-0.5 text-muted-foreground hover:text-foreground"
                 >
                   {pinned ? <Star className="size-3 fill-current" /> : <StarOff className="size-3" />}
@@ -390,12 +405,12 @@ export default function App(): JSX.Element {
                     <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-center text-sm leading-relaxed text-muted-foreground">
                       {processes.length === 0 ? (
                         <>
-                          Nenhum harness detectado.
+                          {i18n.t('graph.emptyTitle')}
                           <br />
-                          Inicie um claude / codex / opencode / kimi e ele aparece aqui em ~2s.
+                          {i18n.t('graph.emptyHint')}
                         </>
                       ) : (
-                        'Nenhum processo corresponde aos filtros atuais.'
+                        i18n.t('graph.noMatches')
                       )}
                     </div>
                   )}
@@ -405,7 +420,7 @@ export default function App(): JSX.Element {
                 <>
                   <ResizableHandle
                     withHandle
-                    title="arraste para redimensionar · duplo clique restaura"
+                    title={i18n.t('layout.resizeHint')}
                     onDoubleClick={() => sidePanelRef.current?.resize(32)}
                   />
                   <ResizablePanel ref={sidePanelRef} defaultSize={32} minSize={20} maxSize={55}>
@@ -429,7 +444,7 @@ export default function App(): JSX.Element {
           </ResizablePanel>
           <ResizableHandle
             withHandle
-            title="arraste para redimensionar · duplo clique restaura"
+            title={i18n.t('layout.resizeHint')}
             onDoubleClick={() => timelinePanelRef.current?.resize(25)}
           />
           <ResizablePanel ref={timelinePanelRef} defaultSize={25} minSize={10} maxSize={50}>

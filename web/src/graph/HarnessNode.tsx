@@ -3,6 +3,7 @@ import { Handle, Position } from 'reactflow';
 import type { NodeProps } from 'reactflow';
 import { TriangleAlert } from 'lucide-react';
 import type { ActivityState, HarnessDef, ProcessNode } from '../types';
+import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 export interface HarnessNodeData {
@@ -13,9 +14,9 @@ export interface HarnessNodeData {
 }
 
 const STATE_DOT: Record<ActivityState, string> = {
-  ativo: 'bg-emerald-500',
-  ocioso: 'bg-zinc-500',
-  'inativo-longo': 'bg-amber-500',
+  active: 'bg-emerald-500',
+  idle: 'bg-zinc-500',
+  'idle-long': 'bg-amber-500',
 };
 
 const SPARK_W = 56;
@@ -35,6 +36,7 @@ function fmtMinutes(ms: number): string {
 }
 
 export const HarnessNode = memo(function HarnessNode({ data }: NodeProps<HarnessNodeData>): JSX.Element {
+  const { t, has } = useI18n();
   const { proc, harness, selected, isNew } = data;
   const showSpark = !proc.endedAt && proc.cpuHistory.length > 0;
   const cwdName = proc.cwd ? (proc.cwd.split(/[\\/]/).filter(Boolean).pop() ?? proc.cwd) : null;
@@ -60,7 +62,15 @@ export const HarnessNode = memo(function HarnessNode({ data }: NodeProps<Harness
       <div className="flex items-center gap-1.5 text-[13px] font-semibold" style={{ color: harness?.color }}>
         {harness?.label ?? proc.harnessId}
         {anomalies.length > 0 && (
-          <span className="flex shrink-0 items-center" title={anomalies.join(', ')}>
+          <span
+            className="flex shrink-0 items-center"
+            title={anomalies
+              .map((a) => {
+                const key = `anomaly.${a}`;
+                return has(key) ? t(key) : a;
+              })
+              .join(', ')}
+          >
             <TriangleAlert className="size-3 text-amber-500" />
           </span>
         )}
@@ -69,9 +79,12 @@ export const HarnessNode = memo(function HarnessNode({ data }: NodeProps<Harness
             className={cn(
               'ml-auto size-[7px] rounded-full',
               STATE_DOT[state],
-              state === 'ativo' && 'motion-safe:animate-pulse',
+              state === 'active' && 'motion-safe:animate-pulse',
             )}
-            title={`${state} · ativo ${fmtMinutes(proc.activity.activeMs)}`}
+            title={t('graph.activityDot', {
+              state: t(`activity.${state}`),
+              duration: fmtMinutes(proc.activity.activeMs),
+            })}
           />
         )}
         <span
@@ -80,14 +93,14 @@ export const HarnessNode = memo(function HarnessNode({ data }: NodeProps<Harness
             alive ? 'ml-1' : 'ml-auto',
             proc.logId ? 'bg-emerald-500' : 'bg-muted-foreground/40',
           )}
-          title={proc.logId ? 'logs disponíveis (wrapper)' : 'sem logs — iniciado fora do wrapper'}
+          title={proc.logId ? t('graph.logsAvailable') : t('graph.noLogs')}
         />
       </div>
       <div className="mt-1 flex flex-wrap gap-x-2 text-[11px] text-muted-foreground tabular-nums">
         <span>PID {proc.pid}</span>
         {proc.cpuPercent != null && <span>{proc.cpuPercent.toFixed(1)}% CPU</span>}
         {proc.memMB != null && <span>{proc.memMB} MB</span>}
-        {proc.endedAt && <span>finalizado</span>}
+        {proc.endedAt && <span>{t('graph.ended')}</span>}
         {showSpark && (
           <svg width={SPARK_W} height={SPARK_H} viewBox={`0 0 ${SPARK_W} ${SPARK_H}`} className="ml-auto self-center">
             <polyline

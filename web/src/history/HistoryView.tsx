@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ArrowUpDown, Download, FolderOpen, Search } from 'lucide-react';
 import type { HarnessDef, HistorySession } from '../types';
+import { useI18n } from '@/i18n';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -16,6 +17,7 @@ type SortKey = 'startedAt' | 'duration';
 type SortDir = 'asc' | 'desc';
 
 export function HistoryView({ sessions, harnessById, onOpenLog }: Props): JSX.Element {
+  const { t } = useI18n();
   const [query, setQuery] = useState('');
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [sortKey, setSortKey] = useState<SortKey>('startedAt');
@@ -68,7 +70,7 @@ export function HistoryView({ sessions, harnessById, onOpenLog }: Props): JSX.El
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="filtrar por comando, projeto, pid…"
+              placeholder={t('history.filterPlaceholder')}
               className="h-7 pl-8 text-xs"
             />
           </div>
@@ -104,17 +106,17 @@ export function HistoryView({ sessions, harnessById, onOpenLog }: Props): JSX.El
 
         {rows.length === 0 ? (
           <div className="mt-6 rounded-md border border-dashed p-6 text-center text-xs leading-relaxed text-muted-foreground">
-            nenhuma sessão registrada ainda — sessões finalizadas de agentes aparecem aqui
+            {t('history.empty')}
           </div>
         ) : (
           <table className="mt-4 w-full border-collapse text-xs">
             <thead>
               <tr className="border-b text-left text-[10px] tracking-wide text-muted-foreground uppercase">
-                <th className="py-1.5 pr-3 font-medium">harness</th>
-                <th className="py-1.5 pr-3 font-medium">pid</th>
+                <th className="py-1.5 pr-3 font-medium">{t('history.colHarness')}</th>
+                <th className="py-1.5 pr-3 font-medium">{t('history.colPid')}</th>
                 <th className="py-1.5 pr-3 font-medium">
                   <SortHeader
-                    label="início"
+                    label={t('history.colStarted')}
                     active={sortKey === 'startedAt'}
                     dir={sortDir}
                     onClick={() => toggleSort('startedAt')}
@@ -122,15 +124,15 @@ export function HistoryView({ sessions, harnessById, onOpenLog }: Props): JSX.El
                 </th>
                 <th className="py-1.5 pr-3 font-medium">
                   <SortHeader
-                    label="duração"
+                    label={t('history.colDuration')}
                     active={sortKey === 'duration'}
                     dir={sortDir}
                     onClick={() => toggleSort('duration')}
                   />
                 </th>
-                <th className="py-1.5 pr-3 font-medium">projeto</th>
-                <th className="py-1.5 pr-3 font-medium">comando</th>
-                <th className="py-1.5 font-medium">ações</th>
+                <th className="py-1.5 pr-3 font-medium">{t('history.colProject')}</th>
+                <th className="py-1.5 pr-3 font-medium">{t('history.colCommand')}</th>
+                <th className="py-1.5 font-medium">{t('history.colActions')}</th>
               </tr>
             </thead>
             <tbody>
@@ -165,16 +167,16 @@ export function HistoryView({ sessions, harnessById, onOpenLog }: Props): JSX.El
                             size="sm"
                             className="h-6 px-1.5"
                             onClick={() => onOpenLog(logId)}
-                            title="abrir log"
-                            aria-label="abrir log"
+                            title={t('history.openLog')}
+                            aria-label={t('history.openLog')}
                           >
                             <FolderOpen className="size-3.5" />
                           </Button>
                           <a
                             href={'/api/export/' + logId}
                             download
-                            title="exportar sessão (zip)"
-                            aria-label="exportar sessão"
+                            title={t('history.exportTitle')}
+                            aria-label={t('history.exportAria')}
                             className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground"
                           >
                             <Download className="size-3.5" />

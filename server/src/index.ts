@@ -114,21 +114,45 @@ async function main(): Promise<void> {
     ws.on('message', (raw) => {
       const msg = parseClientMsg(raw.toString());
       if (!msg) return;
-      const reply = (ok: boolean, message: string): void => {
+      const reply = (
+        ok: boolean,
+        code: string,
+        message: string,
+        params?: Record<string, string | number>,
+      ): void => {
         if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'ack', action: msg.type, ok, message } satisfies ServerMsg));
+          ws.send(
+            JSON.stringify({ type: 'ack', action: msg.type, ok, code, params, message } satisfies ServerMsg),
+          );
         }
       };
       if (msg.type === 'kill') {
         const target = liveNodes.find((n) => n.pid === msg.pid && n.endedAt === null);
         if (!target) {
-          reply(false, `PID ${msg.pid} não corresponde a nenhum processo rastreado e vivo.`);
+          reply(
+            false,
+            'kill.notFound',
+            `PID ${msg.pid} does not match any tracked live process.`,
+            { pid: msg.pid },
+          );
           return;
         }
+        const killed = (): void =>
+          reply(
+            true,
+            'kill.done',
+            `Process ${target.harnessId} (PID ${msg.pid}) terminated.`,
+            { harness: target.harnessId, pid: msg.pid },
+          );
+        const killFailed = (error: string): void =>
+          reply(false, 'kill.failed', `Failed to terminate PID ${msg.pid}: ${error}`, {
+            pid: msg.pid,
+            error,
+          });
         if (process.platform === 'win32') {
           execFile('taskkill', ['/PID', String(msg.pid), '/T', '/F'], { windowsHide: true }, (err) => {
-            if (err) reply(false, `Falha ao encerrar o PID ${msg.pid}: ${err.message}`);
-            else reply(true, `Processo ${target.harnessId} (PID ${msg.pid}) encerrado.`);
+            if (err) killFailed(err.message);
+            else killed();
           });
           return;
         }
@@ -137,7 +161,7 @@ async function main(): Promise<void> {
         try {
           process.kill(msg.pid, 'SIGKILL');
         } catch (err) {
-          reply(false, `Falha ao encerrar o PID ${msg.pid}: ${(err as Error).message}`);
+          killFailed((err as Error).message);
           return;
         }
         for (const child of target.children) {
@@ -147,43 +171,44 @@ async function main(): Promise<void> {
             // Já saiu junto com o pai.
           }
         }
-        reply(true, `Processo ${target.harnessId} (PID ${msg.pid}) encerrado.`);
+        killed();
         return;
       }
       void (async (): Promise<void> => {
         const logPath = msg.logId ? await resolveLogPath(msg.logId, logWatcher, logsDir) : null;
-        const { command, args, message } = openLogDirCommand(logPath, logsDir);
+        const { command, args, selected } = openLogDirCommand(logPath, logsDir);
         // Os file managers saem com código != 0 mesmo em sucesso.
         execFile(command, args, { windowsHide: true }, () => {
-          reply(true, message);
+          if (selected) reply(true, 'openLogDir.selected', 'Log file revealed in the file manager.');
+          else reply(true, 'openLogDir.opened', 'Logs folder opened.');
         });
       })();
     });
   });
 
   httpServer.listen(config.serverPort, () => {
-    console.log(`[agmon] backend em http://localhost:${config.serverPort} (ws em /ws)`);
-    console.log(`[agmon] logs de wrappers em ${logsDir}`);
+    console.log(`[agmon] backend at http://localhost:${config.serverPort} (ws at /ws)`);
+    console.log(`[agmon] wrapper logs at ${logsDir}`);
   });
 }
 
 function openLogDirCommand(
   logPath: string | null,
   logsDir: string,
-): { command: string; args: string[]; message: string } {
+): { command: string; args: string[]; selected: boolean } {
   if (process.platform === 'win32') {
     // explorer.exe exige '/select,' colado ao caminho num argumento só.
     return logPath
-      ? { command: 'explorer.exe', args: [`/select,${logPath}`], message: 'Log selecionado no Explorer.' }
-      : { command: 'explorer.exe', args: [logsDir], message: 'Pasta de logs aberta no Explorer.' };
+      ? { command: 'explorer.exe', args: [`/select,${logPath}`], selected: true }
+      : { command: 'explorer.exe', args: [logsDir], selected: false };
   }
   if (process.platform === 'darwin') {
     return logPath
-      ? { command: 'open', args: ['-R', logPath], message: 'Log selecionado no Finder.' }
-      : { command: 'open', args: [logsDir], message: 'Pasta de logs aberta no Finder.' };
+      ? { command: 'open', args: ['-R', logPath], selected: true }
+      : { command: 'open', args: [logsDir], selected: false };
   }
   // xdg-open não seleciona arquivos: só a pasta é aberta.
-  return { command: 'xdg-open', args: [logsDir], message: 'Pasta de logs aberta.' };
+  return { command: 'xdg-open', args: [logsDir], selected: false };
 }
 
 async function resolveLogPath(

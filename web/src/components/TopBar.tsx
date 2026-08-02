@@ -1,6 +1,7 @@
 import type { RefObject } from 'react';
 import { Bell, BellOff, History, LayoutDashboard, Moon, Search, Sun } from 'lucide-react';
 import type { HarnessDef } from '@/types';
+import { LANGS, useI18n } from '@/i18n';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -42,6 +43,13 @@ export function TopBar({
   onViewChange,
   searchRef,
 }: TopBarProps): JSX.Element {
+  const { t, lang, setLang } = useI18n();
+
+  const cycleLang = (): void => {
+    const next = LANGS[(LANGS.indexOf(lang) + 1) % LANGS.length];
+    setLang(next);
+  };
+
   return (
     <header className="flex h-11 shrink-0 items-center gap-4 border-b px-4">
       <h1 className="text-sm font-semibold tracking-tight">agmon</h1>
@@ -81,14 +89,14 @@ export function TopBar({
           ref={searchRef}
           value={query}
           onChange={(e) => onQueryChange(e.target.value)}
-          placeholder="buscar pid, comando, cwd…"
+          placeholder={t('topbar.searchPlaceholder')}
           className="h-7 pl-8 text-xs"
         />
       </div>
 
       <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground select-none">
         <Switch checked={onlyAlive} onCheckedChange={onOnlyAliveChange} />
-        só vivos
+        {t('topbar.onlyAlive')}
       </label>
 
       <div className="ml-auto flex items-center gap-1">
@@ -97,8 +105,8 @@ export function TopBar({
           size="icon"
           className="size-7"
           onClick={() => onViewChange('dashboard')}
-          title="dashboard"
-          aria-label="ver dashboard"
+          title={t('topbar.dashboard')}
+          aria-label={t('topbar.viewDashboard')}
           aria-pressed={view === 'dashboard'}
         >
           <LayoutDashboard className="size-4" />
@@ -108,8 +116,8 @@ export function TopBar({
           size="icon"
           className="size-7"
           onClick={() => onViewChange('history')}
-          title="histórico"
-          aria-label="ver histórico"
+          title={t('topbar.history')}
+          aria-label={t('topbar.viewHistory')}
           aria-pressed={view === 'history'}
         >
           <History className="size-4" />
@@ -119,8 +127,8 @@ export function TopBar({
           size="icon"
           className="size-7"
           onClick={onToggleMute}
-          title={muted ? 'notificações silenciadas' : 'notificações ativas'}
-          aria-label={muted ? 'ativar notificações' : 'silenciar notificações'}
+          title={muted ? t('topbar.notificationsMuted') : t('topbar.notificationsOn')}
+          aria-label={muted ? t('topbar.unmute') : t('topbar.mute')}
         >
           {muted ? <BellOff className="size-4" /> : <Bell className="size-4" />}
         </Button>
@@ -129,16 +137,26 @@ export function TopBar({
           size="icon"
           className="size-7"
           onClick={onToggleTheme}
-          title={theme === 'dark' ? 'tema claro' : 'tema escuro'}
-          aria-label={theme === 'dark' ? 'usar tema claro' : 'usar tema escuro'}
+          title={theme === 'dark' ? t('topbar.lightTheme') : t('topbar.darkTheme')}
+          aria-label={theme === 'dark' ? t('topbar.useLightTheme') : t('topbar.useDarkTheme')}
         >
           {theme === 'dark' ? <Sun className="size-4" /> : <Moon className="size-4" />}
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-7 px-2 text-[11px] font-medium"
+          onClick={cycleLang}
+          title={t('topbar.language')}
+          aria-label={t('topbar.language')}
+        >
+          {lang.slice(0, 2).toUpperCase()}
         </Button>
         <Badge
           variant={connected ? 'secondary' : 'destructive'}
           className="w-[104px] justify-center font-normal"
         >
-          {connected ? 'conectado' : 'reconectando…'}
+          {connected ? t('topbar.connected') : t('topbar.reconnecting')}
         </Badge>
       </div>
     </header>

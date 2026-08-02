@@ -139,7 +139,7 @@ Restart `npm run dev` after editing the config. For log capture, add a matching 
 ## Notes
 
 - Session history is persisted to `data/history.jsonl`.
-- The UI is currently in Brazilian Portuguese. Contributions for i18n are welcome.
+- The UI ships in English and Brazilian Portuguese. Adding a language is one file in `web/src/i18n`, contributions welcome.
 
 ## Contributing
 

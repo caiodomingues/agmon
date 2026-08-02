@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Activity, HarnessDef, ProcessNode } from '../types';
+import { useI18n, type I18n } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import {
   AlertDialog,
@@ -50,6 +51,7 @@ export function SidePanel({
   compareLogLines,
   onCompare,
 }: Props): JSX.Element {
+  const { t, has } = useI18n();
   const [, forceTick] = useState(0);
 
   // Re-render a cada segundo para o uptime andar.
@@ -62,8 +64,8 @@ export function SidePanel({
 
   const copyCmd = (): void => {
     void navigator.clipboard.writeText(proc.cmd).then(
-      () => toast('linha de comando copiada'),
-      () => toast('não foi possível copiar a linha de comando'),
+      () => toast(t('panel.cmdCopied')),
+      () => toast(t('panel.cmdCopyFailed')),
     );
   };
 
@@ -81,27 +83,36 @@ export function SidePanel({
           <h2 className="text-sm font-semibold" style={{ color: harness?.color }}>
             {harness?.label ?? proc.harnessId} · PID {proc.pid}
           </h2>
-          <Button variant="ghost" size="icon" className="size-6" onClick={onClose} aria-label="fechar painel">
+          <Button variant="ghost" size="icon" className="size-6" onClick={onClose} aria-label={t('panel.close')}>
             <XIcon />
           </Button>
         </div>
         <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
-          <span>{proc.endedAt ? `finalizado ${fmtTime(proc.endedAt)}` : `uptime ${uptime(proc.startedAt)}`}</span>
+          <span>
+            {proc.endedAt
+              ? t('panel.ended', { time: fmtTime(proc.endedAt) })
+              : t('panel.uptime', { value: uptime(proc.startedAt) })}
+          </span>
           <span>CPU {proc.cpuPercent != null ? `${proc.cpuPercent.toFixed(1)}%` : '—'}</span>
           <span>RAM {proc.memMB != null ? `${proc.memMB} MB` : '—'}</span>
           <span>PPID {proc.ppid}</span>
-          <span className={stateClass(proc.activity.state)}>{proc.activity.state}</span>
+          <span className={stateClass(proc.activity.state)}>
+            {t(`activity.${proc.activity.state}`)}
+          </span>
           <span>
-            ativo {fmtDur(proc.activity.activeMs)} · ocioso {fmtDur(proc.activity.idleMs)}
+            {t('panel.activeIdle', {
+              active: fmtDur(proc.activity.activeMs),
+              idle: fmtDur(proc.activity.idleMs),
+            })}
           </span>
           {proc.activity.logLinesPerMin != null && (
-            <span>{proc.activity.logLinesPerMin} linhas/min</span>
+            <span>{t('panel.linesPerMin', { count: proc.activity.logLinesPerMin })}</span>
           )}
         </div>
         {proc.anomalies.length > 0 && (
           <div className="mt-1 flex items-start gap-1.5 text-[11px] text-amber-500">
             <TriangleAlertIcon className="mt-px size-3.5 shrink-0" />
-            <span>{proc.anomalies.map(anomalyLabel).join(' · ')}</span>
+            <span>{proc.anomalies.map((a) => anomalyLabel(a, t, has)).join(' · ')}</span>
           </div>
         )}
       </div>
@@ -138,23 +149,23 @@ export function SidePanel({
       <div className="mt-3 flex shrink-0 flex-wrap gap-2 px-3">
         <Button variant="outline" size="sm" onClick={copyCmd}>
           <CopyIcon />
-          copiar cmdline
+          {t('panel.copyCmdline')}
         </Button>
         <Button variant="outline" size="sm" onClick={onOpenLogDir}>
           <FolderOpenIcon />
-          abrir pasta de logs
+          {t('panel.openLogDir')}
         </Button>
         {proc.logId != null && !sameNode && (
           <Button variant="outline" size="sm" onClick={() => onCompare(proc.key)}>
             <Columns2Icon />
-            comparar
+            {t('panel.compare')}
           </Button>
         )}
         {proc.logId != null && (
           <Button variant="outline" size="sm" asChild>
             <a href={`/api/export/${proc.logId}`} download>
               <DownloadIcon />
-              exportar
+              {t('panel.export')}
             </a>
           </Button>
         )}
@@ -163,20 +174,19 @@ export function SidePanel({
             <AlertDialogTrigger asChild>
               <Button variant="destructive" size="sm">
                 <SquareIcon />
-                encerrar
+                {t('panel.kill')}
               </Button>
             </AlertDialogTrigger>
             <AlertDialogContent>
               <AlertDialogHeader>
-                <AlertDialogTitle>Encerrar PID {proc.pid}?</AlertDialogTitle>
-                <AlertDialogDescription>
-                  Isso encerra a árvore inteira do processo (taskkill /T /F): o harness e todos
-                  os subprocessos filhos morrem imediatamente, sem chance de salvar estado.
-                </AlertDialogDescription>
+                <AlertDialogTitle>{t('dialog.killTitle', { pid: proc.pid })}</AlertDialogTitle>
+                <AlertDialogDescription>{t('dialog.killDescription')}</AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
-                <AlertDialogCancel>cancelar</AlertDialogCancel>
-                <AlertDialogAction onClick={() => onKill(proc.pid)}>encerrar</AlertDialogAction>
+                <AlertDialogCancel>{t('dialog.cancel')}</AlertDialogCancel>
+                <AlertDialogAction onClick={() => onKill(proc.pid)}>
+                  {t('dialog.confirmKill')}
+                </AlertDialogAction>
               </AlertDialogFooter>
             </AlertDialogContent>
           </AlertDialog>
@@ -186,7 +196,7 @@ export function SidePanel({
       {proc.children.length > 0 && (
         <div className="mt-3 shrink-0 px-3">
           <div className="mb-1 text-[10px] tracking-wide text-muted-foreground uppercase">
-            subprocessos ({proc.children.length})
+            {t('panel.subprocesses', { count: proc.children.length })}
           </div>
           <div className="max-h-32 overflow-auto rounded-md border bg-background">
             {proc.children.map((c) => (
@@ -222,7 +232,7 @@ export function SidePanel({
                   size="icon"
                   className="size-5 shrink-0"
                   onClick={() => onCompare(null)}
-                  aria-label="desafixar comparação"
+                  aria-label={t('panel.unpinCompare')}
                 >
                   <XIcon />
                 </Button>
@@ -240,7 +250,7 @@ export function SidePanel({
                 </span>
                 {sameNode && (
                   <div className="text-[11px] text-muted-foreground">
-                    selecione outro nó para comparar
+                    {t('panel.selectOtherNode')}
                   </div>
                 )}
               </div>
@@ -253,15 +263,14 @@ export function SidePanel({
 }
 
 function stateClass(state: Activity['state']): string {
-  if (state === 'ativo') return 'text-emerald-500';
-  if (state === 'inativo-longo') return 'text-amber-500';
+  if (state === 'active') return 'text-emerald-500';
+  if (state === 'idle-long') return 'text-amber-500';
   return 'text-muted-foreground';
 }
 
-function anomalyLabel(a: string): string {
-  if (a === 'cpu-zerada') return 'CPU zerada há muito tempo';
-  if (a === 'ram-crescente') return 'RAM crescendo continuamente';
-  return a;
+function anomalyLabel(a: string, t: I18n['t'], has: I18n['has']): string {
+  const key = `anomaly.${a}`;
+  return has(key) ? t(key) : a;
 }
 
 function fmtDur(ms: number): string {

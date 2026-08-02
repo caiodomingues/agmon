@@ -214,10 +214,10 @@ export class ProcessTree {
     }
 
     const state: ActivityState = active
-      ? 'ativo'
+      ? 'active'
       : counters.idleStreakMs < this.idleThresholdMs
-        ? 'ocioso'
-        : 'inativo-longo';
+        ? 'idle'
+        : 'idle-long';
 
     return {
       state,
@@ -318,8 +318,8 @@ export class ProcessTree {
 
 function detectAnomalies(state: ActivityState, memHistory: number[], samples: number): string[] {
   const out: string[] = [];
-  if (state === 'inativo-longo') out.push('cpu-zerada');
-  if (isRamGrowing(memHistory, samples)) out.push('ram-crescente');
+  if (state === 'idle-long') out.push('cpu-idle');
+  if (isRamGrowing(memHistory, samples)) out.push('ram-growth');
   return out;
 }
 

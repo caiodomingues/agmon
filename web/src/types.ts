@@ -11,7 +11,7 @@ export interface ChildProc {
   cmd: string;
 }
 
-export type ActivityState = 'ativo' | 'ocioso' | 'inativo-longo';
+export type ActivityState = 'active' | 'idle' | 'idle-long';
 
 export interface Activity {
   state: ActivityState;
@@ -55,7 +55,7 @@ export interface ProcessNode {
   /** Up to 90 memMB samples, oldest first (missing sample = 0). */
   memHistory: number[];
   activity: Activity;
-  /** 'cpu-zerada' | 'ram-crescente' */
+  /** 'cpu-idle' | 'ram-growth' */
   anomalies: string[];
 }
 
@@ -93,6 +93,10 @@ export interface AckMsg {
   type: 'ack';
   action: 'kill' | 'openLogDir';
   ok: boolean;
+  /** Stable identifier for the outcome; the client maps it to a localized string. */
+  code: string;
+  params?: Record<string, string | number>;
+  /** English fallback, rendered as-is by clients without translations. */
   message: string;
 }
 
