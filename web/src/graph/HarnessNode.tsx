@@ -1,7 +1,7 @@
 import { memo, type CSSProperties } from 'react';
 import { Handle, Position } from 'reactflow';
 import type { NodeProps } from 'reactflow';
-import { TriangleAlert, Wrench, Zap } from 'lucide-react';
+import { RepeatIcon, TriangleAlert, Wrench, Zap } from 'lucide-react';
 import type { ActivityState, HarnessDef, ProcessNode } from '../types';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
@@ -11,6 +11,10 @@ export interface HarnessNodeData {
   harness: HarnessDef | undefined;
   selected: boolean;
   isNew: boolean;
+  /** Kinds of the session's most recent events, oldest first (rhythm strip). */
+  recentKinds: string[];
+  /** '~5m' when a regular prompt cadence was detected, null otherwise. */
+  loopLabel: string | null;
 }
 
 const STATE_DOT: Record<ActivityState, string> = {
@@ -19,9 +23,19 @@ const STATE_DOT: Record<ActivityState, string> = {
   'idle-long': 'bg-amber-500',
 };
 
+const RHYTHM_DOT: Record<string, string> = {
+  prompt: 'bg-emerald-400',
+  'subagent-start': 'bg-amber-400',
+  'subagent-stop': 'bg-amber-400/60',
+  'turn-end': 'bg-zinc-500',
+  'session-end': 'bg-zinc-600',
+  notification: 'bg-sky-400',
+};
+
 const SPARK_W = 56;
 const SPARK_H = 14;
 const SPARK_POINTS = 30;
+const MAX_SATELLITES = 6;
 
 function sparkPoints(history: number[]): string {
   const pts = history.slice(-SPARK_POINTS);
@@ -44,7 +58,7 @@ export function shortModel(model: string | null): string | null {
 
 export const HarnessNode = memo(function HarnessNode({ data }: NodeProps<HarnessNodeData>): JSX.Element {
   const { t, has } = useI18n();
-  const { proc, harness, selected, isNew } = data;
+  const { proc, harness, selected, isNew, recentKinds, loopLabel } = data;
   const showSpark = !proc.endedAt && proc.cpuHistory.length > 0;
   const cwdName = proc.cwd ? (proc.cwd.split(/[\\/]/).filter(Boolean).pop() ?? proc.cwd) : null;
   const alive = !proc.endedAt;
@@ -52,23 +66,39 @@ export const HarnessNode = memo(function HarnessNode({ data }: NodeProps<Harness
   const anomalies = alive ? proc.anomalies : [];
   const session = proc.session;
   const model = shortModel(session?.model ?? null);
+  const color = harness?.color ?? '#888';
+  const satellites = alive && session ? Math.min(session.activeSubagents, MAX_SATELLITES) : 0;
 
   return (
     <div
       className={cn(
-        'min-w-[190px] max-w-[260px] cursor-pointer rounded-lg border bg-card px-2.5 py-2 transition-opacity duration-300',
+        'relative min-w-[190px] max-w-[260px] cursor-pointer rounded-lg border bg-card px-2.5 py-2 transition-opacity duration-300',
         'border-l-4',
         selected && 'ring-2 ring-[var(--harness-color)]',
         proc.endedAt && 'opacity-35',
         isNew && 'hnode-new',
       )}
       style={{
-        '--harness-color': harness?.color ?? '#888',
-        borderLeftColor: harness?.color ?? '#888',
+        '--harness-color': color,
+        borderLeftColor: color,
       } as CSSProperties}
     >
+      {satellites > 0 && (
+        <div className="hnode-orbit" aria-hidden>
+          {Array.from({ length: satellites }, (_, i) => (
+            <span
+              key={i}
+              className="hnode-satellite"
+              style={{
+                background: color,
+                animationDelay: `${(i * -3.2) / satellites}s`,
+              }}
+            />
+          ))}
+        </div>
+      )}
       <Handle type="target" position={Position.Top} className="opacity-0" />
-      <div className="flex items-center gap-1.5 text-[13px] font-semibold" style={{ color: harness?.color }}>
+      <div className="flex items-center gap-1.5 text-[13px] font-semibold" style={{ color }}>
         {harness?.label ?? proc.harnessId}
         {anomalies.length > 0 && (
           <span
@@ -115,7 +145,7 @@ export const HarnessNode = memo(function HarnessNode({ data }: NodeProps<Harness
             <polyline
               points={sparkPoints(proc.cpuHistory)}
               fill="none"
-              stroke={harness?.color ?? '#888'}
+              stroke={color}
               strokeWidth={1}
               strokeLinejoin="round"
             />
@@ -128,7 +158,7 @@ export const HarnessNode = memo(function HarnessNode({ data }: NodeProps<Harness
         </div>
       )}
       {session && (
-        // Fixed slot heights: the model / tool lines appear and vanish as events
+        // Fixed slot heights: the status lines appear and vanish as events
         // arrive, and reflowing the node would shift the whole graph layout.
         <>
           <div className="mt-1 flex min-h-[13px] items-center gap-1.5">
@@ -137,10 +167,19 @@ export const HarnessNode = memo(function HarnessNode({ data }: NodeProps<Harness
                 {model}
               </span>
             )}
+            {loopLabel && (
+              <span
+                className="flex shrink-0 items-center gap-0.5 text-[10px] text-sky-400 tabular-nums"
+                title={t('node.loop', { period: loopLabel })}
+              >
+                <RepeatIcon className="size-2.5" />
+                {loopLabel}
+              </span>
+            )}
             {session.activeSubagents > 0 && (
               <span
-                className="ml-auto flex shrink-0 items-center gap-0.5 rounded-sm bg-muted px-1 text-[10px] tabular-nums motion-safe:animate-pulse"
-                style={{ color: harness?.color }}
+                className="ml-auto flex shrink-0 items-center gap-0.5 rounded-sm bg-muted px-1 text-[10px] tabular-nums"
+                style={{ color }}
                 title={t('session.subagents', { count: session.activeSubagents })}
               >
                 <Zap className="size-2.5" />
@@ -148,13 +187,31 @@ export const HarnessNode = memo(function HarnessNode({ data }: NodeProps<Harness
               </span>
             )}
           </div>
-          <div className="flex min-h-[13px] items-center gap-1 text-[10px]" style={{ color: harness?.color }}>
-            {session.currentTool && (
+          <div className="flex min-h-[13px] items-center gap-1 text-[10px]" style={{ color }}>
+            {session.currentTool ? (
               <>
                 <Wrench className="size-2.5 shrink-0" />
                 <span className="truncate">{session.currentTool}</span>
               </>
-            )}
+            ) : session.activeSubagents > 0 ? (
+              <>
+                <Zap className="size-2.5 shrink-0" />
+                <span className="truncate">{t('node.parallel', { count: session.activeSubagents })}</span>
+              </>
+            ) : null}
+          </div>
+          <div className="mt-1 flex min-h-[5px] items-center gap-[2px]" aria-hidden>
+            {recentKinds.map((kind, i) => (
+              <span
+                key={i}
+                className={cn('size-[4px] rounded-full', RHYTHM_DOT[kind] ?? 'opacity-90')}
+                style={
+                  kind === 'tool-start' || kind === 'tool-end'
+                    ? { background: color, opacity: kind === 'tool-end' ? 0.5 : 1 }
+                    : undefined
+                }
+              />
+            ))}
           </div>
         </>
       )}

@@ -155,6 +155,9 @@ export class SessionRegistry {
 
     for (const state of this.sessions.values()) {
       state.resolvedPid = null;
+      // An ended session lingers until pruning; letting it claim a PID would
+      // starve the live session that replaced it on the same process.
+      if (state.endedAt !== null) continue;
       const chained = state.pids.find(
         (pid) => !claimed.has(pid) && candidates.some((n) => n.pid === pid),
       );
@@ -167,6 +170,7 @@ export class SessionRegistry {
     }
 
     for (const state of unmatched) {
+      if (state.endedAt !== null) continue;
       const free = candidates.filter((n) => !claimed.has(n.pid));
       const only = free.length === 1 ? free[0] : null;
       const byCwd = state.cwd

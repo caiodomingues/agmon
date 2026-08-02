@@ -8,8 +8,13 @@ import { HarnessNode, type HarnessNodeData } from './HarnessNode';
 
 const NODE_TYPES = { harness: HarnessNode };
 const NODE_W = 230;
-const NODE_H = 78;
+const NODE_H = 92;
 const NEW_MS = 3000;
+
+export interface SessionExtras {
+  kinds: string[];
+  loop: string | null;
+}
 
 interface Props {
   processes: ProcessNode[];
@@ -17,12 +22,20 @@ interface Props {
   selectedKey: string | null;
   onSelect: (key: string) => void;
   firstSeen: Map<string, number>;
+  sessionExtras: Record<string, SessionExtras>;
 }
 
-export function ProcessGraph({ processes, harnessById, selectedKey, onSelect, firstSeen }: Props): JSX.Element {
+export function ProcessGraph({
+  processes,
+  harnessById,
+  selectedKey,
+  onSelect,
+  firstSeen,
+  sessionExtras,
+}: Props): JSX.Element {
   const { nodes, edges } = useMemo(
-    () => buildGraph(processes, harnessById, selectedKey, firstSeen),
-    [processes, harnessById, selectedKey, firstSeen],
+    () => buildGraph(processes, harnessById, selectedKey, firstSeen, sessionExtras),
+    [processes, harnessById, selectedKey, firstSeen, sessionExtras],
   );
 
   return (
@@ -49,6 +62,7 @@ function buildGraph(
   harnessById: Map<string, HarnessDef>,
   selectedKey: string | null,
   firstSeen: Map<string, number>,
+  sessionExtras: Record<string, SessionExtras>,
 ): { nodes: Node<HarnessNodeData>[]; edges: Edge[] } {
   const g = new dagre.graphlib.Graph();
   g.setGraph({ rankdir: 'TB', nodesep: 30, ranksep: 60 });
@@ -64,6 +78,7 @@ function buildGraph(
   const now = Date.now();
   const nodes: Node<HarnessNodeData>[] = processes.map((p) => {
     const pos = g.node(p.key);
+    const extras = p.session ? sessionExtras[p.session.sessionId] : undefined;
     return {
       id: p.key,
       type: 'harness',
@@ -73,6 +88,8 @@ function buildGraph(
         harness: harnessById.get(p.harnessId),
         selected: p.key === selectedKey,
         isNew: now - (firstSeen.get(p.key) ?? 0) < NEW_MS && p.endedAt === null,
+        recentKinds: extras?.kinds ?? [],
+        loopLabel: extras?.loop ?? null,
       },
     };
   });
@@ -81,12 +98,14 @@ function buildGraph(
     .filter((p) => p.parentKey && keys.has(p.parentKey))
     .map((p) => {
       const color = harnessById.get(p.harnessId)?.color ?? '#666';
+      const active = p.endedAt === null && p.activity.state === 'active';
+      const opacity = p.endedAt ? 0.3 : active ? 0.9 : 0.5;
       return {
         id: `${p.parentKey}->${p.key}`,
         source: p.parentKey!,
         target: p.key,
-        animated: p.endedAt === null,
-        style: { stroke: color, opacity: p.endedAt ? 0.3 : 0.9 },
+        animated: active,
+        style: { stroke: color, opacity, strokeWidth: active ? 2 : 1 },
         markerEnd: { type: MarkerType.ArrowClosed, color },
       };
     });

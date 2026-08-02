@@ -54,6 +54,8 @@ export const ptBR: Dict = {
   'session.subagents': '{count} subagentes',
   'session.currentTool': '{tool} · {elapsed}',
   'session.noEvents': 'nenhum evento ainda',
+  'node.parallel': '{count} agentes em paralelo',
+  'node.loop': 'prompts em cadência regular (a cada {period})',
 
   'event.session-start': 'sessão iniciada',
   'event.prompt': 'prompt',

@@ -11,7 +11,7 @@ import type {
   ProcessNode,
   ServerMsg,
 } from './types';
-import { ProcessGraph } from './graph/ProcessGraph';
+import { ProcessGraph, type SessionExtras } from './graph/ProcessGraph';
 import { SidePanel } from './panel/SidePanel';
 import { Timeline } from './timeline/Timeline';
 import { HistoryView } from './history/HistoryView';
@@ -244,6 +244,14 @@ export default function App(): JSX.Element {
     [harnesses],
   );
 
+  const sessionExtras = useMemo(() => {
+    const out: Record<string, SessionExtras> = {};
+    for (const [sid, evs] of Object.entries(events)) {
+      out[sid] = { kinds: evs.slice(-16).map((e) => e.kind), loop: detectLoop(evs) };
+    }
+    return out;
+  }, [events]);
+
   const projects = useMemo(() => {
     const set = new Set<string>();
     for (const p of processes) {
@@ -429,6 +437,7 @@ export default function App(): JSX.Element {
                     selectedKey={selectedKey}
                     onSelect={setSelectedKey}
                     firstSeen={firstSeen.current}
+                    sessionExtras={sessionExtras}
                   />
                   {visibleProcesses.length === 0 && (
                     <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-center text-sm leading-relaxed text-muted-foreground">
@@ -490,4 +499,21 @@ export default function App(): JSX.Element {
       )}
     </div>
   );
+}
+
+/**
+ * Three or more prompts at a near-constant interval read as a scheduled loop;
+ * anything under 15s is just a fast conversation, not a loop.
+ */
+function detectLoop(events: AgentEvent[]): string | null {
+  const prompts = events.filter((e) => e.kind === 'prompt').slice(-6);
+  if (prompts.length < 3) return null;
+  const intervals: number[] = [];
+  for (let i = 1; i < prompts.length; i++) {
+    intervals.push(Date.parse(prompts[i].at) - Date.parse(prompts[i - 1].at));
+  }
+  const mean = intervals.reduce((a, b) => a + b, 0) / intervals.length;
+  if (mean < 15_000) return null;
+  if (!intervals.every((iv) => Math.abs(iv - mean) <= mean * 0.25)) return null;
+  return mean < 90_000 ? `~${Math.round(mean / 1000)}s` : `~${Math.round(mean / 60_000)}m`;
 }

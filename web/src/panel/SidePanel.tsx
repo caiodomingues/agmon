@@ -8,13 +8,7 @@ import {
   Columns2Icon,
   DownloadIcon,
   TriangleAlertIcon,
-  PlayIcon,
-  MessageSquareIcon,
   WrenchIcon,
-  CheckIcon,
-  ZapIcon,
-  BellIcon,
-  type LucideIcon,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Activity, AgentEvent, HarnessDef, ProcessNode } from '../types';
@@ -33,6 +27,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Sparkline } from './Sparkline';
 import { LogView } from './LogView';
+import { SessionTrace } from './SessionTrace';
 
 interface Props {
   proc: ProcessNode;
@@ -126,6 +121,9 @@ export function SidePanel({
         )}
       </div>
 
+      {/* Everything below the header scrolls as one column; the log zone keeps
+          a fixed height inside it so its own auto-scroll still works. */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-3">
       {proc.cwd && (
         <div
           className="mx-3 mt-3 flex items-center gap-1.5 text-[11px] text-muted-foreground"
@@ -162,32 +160,7 @@ export function SidePanel({
           {events == null || events.length === 0 ? (
             <div className="mt-1 text-[11px] text-muted-foreground">{t('session.noEvents')}</div>
           ) : (
-            <div className="mt-1 max-h-40 overflow-auto rounded-md border bg-background">
-              {[...events].reverse().map((e, i) => {
-                const Icon = EVENT_ICON[e.kind] ?? BellIcon;
-                const kindKey = `event.${e.kind}`;
-                return (
-                  <div
-                    key={`${e.at}-${events.length - i}`}
-                    className="flex items-baseline gap-1.5 border-b px-2 py-1 text-[11px] last:border-b-0"
-                  >
-                    <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
-                      {fmtClock(e.at)}
-                    </span>
-                    <Icon
-                      className="size-3 shrink-0 self-center text-muted-foreground"
-                      aria-label={has(kindKey) ? t(kindKey) : e.kind}
-                    />
-                    <span className="shrink-0">{e.label}</span>
-                    {e.detail && (
-                      <span className="truncate text-muted-foreground" title={e.detail}>
-                        {e.detail}
-                      </span>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+            <SessionTrace events={events} accentColor={harness?.color} />
           )}
         </div>
       )}
@@ -280,9 +253,11 @@ export function SidePanel({
       )}
 
       {compareProc == null ? (
-        <LogView lines={logLines} harnessId={proc.harnessId} accentColor={harness?.color} />
+        <div className="flex h-[340px] shrink-0 flex-col">
+          <LogView lines={logLines} harnessId={proc.harnessId} accentColor={harness?.color} />
+        </div>
       ) : (
-        <div className="grid min-h-0 flex-1 grid-cols-2 gap-2">
+        <div className="grid h-[340px] shrink-0 grid-cols-2 gap-2">
           <LogView
             lines={compareLogLines}
             harnessId={compareProc.harnessId}
@@ -323,32 +298,15 @@ export function SidePanel({
           />
         </div>
       )}
+      </div>
     </aside>
   );
 }
-
-const EVENT_ICON: Record<string, LucideIcon> = {
-  'session-start': PlayIcon,
-  prompt: MessageSquareIcon,
-  'tool-start': WrenchIcon,
-  'tool-end': CheckIcon,
-  'subagent-start': ZapIcon,
-  'subagent-stop': ZapIcon,
-  'turn-end': SquareIcon,
-  'session-end': SquareIcon,
-  notification: BellIcon,
-};
 
 function elapsedSince(iso: string | null): string {
   if (!iso) return '—';
   const s = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000));
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m`;
-}
-
-function fmtClock(iso: string): string {
-  const d = new Date(iso);
-  const pad = (n: number): string => String(n).padStart(2, '0');
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
 function stateClass(state: Activity['state']): string {

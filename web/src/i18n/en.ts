@@ -52,6 +52,8 @@ export const en = {
   'session.subagents': '{count} subagents',
   'session.currentTool': '{tool} · {elapsed}',
   'session.noEvents': 'no events yet',
+  'node.parallel': '{count} agents in parallel',
+  'node.loop': 'prompts on a regular cadence (every {period})',
 
   'event.session-start': 'session started',
   'event.prompt': 'prompt',

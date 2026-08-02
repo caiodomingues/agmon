@@ -94,11 +94,39 @@
   display: none;
 }
 
+/* Subagent satellites orbiting a fanned-out node. */
+.hnode-orbit {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.hnode-satellite {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 5px;
+  height: 5px;
+  margin: -2.5px;
+  border-radius: 50%;
+  opacity: 0.9;
+  animation: orbit 3.2s linear infinite;
+}
+
+@keyframes orbit {
+  from { transform: rotate(0turn) translateX(128px) scale(1); }
+  50% { transform: rotate(0.5turn) translateX(128px) scale(0.7); }
+  to { transform: rotate(1turn) translateX(128px) scale(1); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .hnode-new {
     animation: none;
   }
   .react-flow__edge-path {
     animation: none !important;
+  }
+  .hnode-satellite {
+    display: none;
   }
 }
