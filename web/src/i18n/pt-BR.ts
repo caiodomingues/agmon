@@ -48,6 +48,23 @@ export const ptBR: Dict = {
   'panel.cmdCopied': 'linha de comando copiada',
   'panel.cmdCopyFailed': 'não foi possível copiar a linha de comando',
 
+  'session.title': 'sessão',
+  'session.model': 'modelo',
+  'session.tools': '{count} ferramentas',
+  'session.subagents': '{count} subagentes',
+  'session.currentTool': '{tool} · {elapsed}',
+  'session.noEvents': 'nenhum evento ainda',
+
+  'event.session-start': 'sessão iniciada',
+  'event.prompt': 'prompt',
+  'event.tool-start': 'ferramenta iniciada',
+  'event.tool-end': 'ferramenta finalizada',
+  'event.subagent-start': 'subagente iniciado',
+  'event.subagent-stop': 'subagente parado',
+  'event.turn-end': 'turno finalizado',
+  'event.session-end': 'sessão finalizada',
+  'event.notification': 'notificação',
+
   'dialog.killTitle': 'Encerrar PID {pid}?',
   'dialog.killDescription':
     'Isso encerra a árvore inteira do processo (taskkill /T /F): o harness e todos os subprocessos filhos morrem imediatamente, sem chance de salvar estado.',

@@ -8,9 +8,16 @@ import {
   Columns2Icon,
   DownloadIcon,
   TriangleAlertIcon,
+  PlayIcon,
+  MessageSquareIcon,
+  WrenchIcon,
+  CheckIcon,
+  ZapIcon,
+  BellIcon,
+  type LucideIcon,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import type { Activity, HarnessDef, ProcessNode } from '../types';
+import type { Activity, AgentEvent, HarnessDef, ProcessNode } from '../types';
 import { useI18n, type I18n } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import {
@@ -32,6 +39,8 @@ interface Props {
   harness: HarnessDef | undefined;
   /** null when the process has no wrapper, hence no log stream. */
   logLines: string[] | null;
+  /** null when no session id could be resolved for the process. */
+  events: AgentEvent[] | null;
   onClose: () => void;
   onKill: (pid: number) => void;
   onOpenLogDir: () => void;
@@ -44,6 +53,7 @@ export function SidePanel({
   proc,
   harness,
   logLines,
+  events,
   onClose,
   onKill,
   onOpenLogDir,
@@ -123,6 +133,62 @@ export function SidePanel({
         >
           <FolderIcon className="size-3.5 shrink-0" />
           <span className="truncate font-mono">{proc.cwd}</span>
+        </div>
+      )}
+
+      {proc.session && (
+        <div className="mt-3 shrink-0 px-3">
+          <div className="mb-1 text-[10px] tracking-wide text-muted-foreground uppercase">
+            {t('session.title')}
+          </div>
+          <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground tabular-nums">
+            {proc.session.model && (
+              <span className="font-mono" title={t('session.model')}>
+                {proc.session.model}
+              </span>
+            )}
+            <span>{t('session.tools', { count: proc.session.toolCount })}</span>
+            <span>{t('session.subagents', { count: proc.session.activeSubagents })}</span>
+            {proc.session.currentTool && (
+              <span className="flex items-center gap-1" style={{ color: harness?.color }}>
+                <WrenchIcon className="size-3 shrink-0" />
+                {t('session.currentTool', {
+                  tool: proc.session.currentTool,
+                  elapsed: elapsedSince(proc.session.currentToolSince),
+                })}
+              </span>
+            )}
+          </div>
+          {events == null || events.length === 0 ? (
+            <div className="mt-1 text-[11px] text-muted-foreground">{t('session.noEvents')}</div>
+          ) : (
+            <div className="mt-1 max-h-40 overflow-auto rounded-md border bg-background">
+              {[...events].reverse().map((e, i) => {
+                const Icon = EVENT_ICON[e.kind] ?? BellIcon;
+                const kindKey = `event.${e.kind}`;
+                return (
+                  <div
+                    key={`${e.at}-${events.length - i}`}
+                    className="flex items-baseline gap-1.5 border-b px-2 py-1 text-[11px] last:border-b-0"
+                  >
+                    <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
+                      {fmtClock(e.at)}
+                    </span>
+                    <Icon
+                      className="size-3 shrink-0 self-center text-muted-foreground"
+                      aria-label={has(kindKey) ? t(kindKey) : e.kind}
+                    />
+                    <span className="shrink-0">{e.label}</span>
+                    {e.detail && (
+                      <span className="truncate text-muted-foreground" title={e.detail}>
+                        {e.detail}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -259,6 +325,30 @@ export function SidePanel({
       )}
     </aside>
   );
+}
+
+const EVENT_ICON: Record<string, LucideIcon> = {
+  'session-start': PlayIcon,
+  prompt: MessageSquareIcon,
+  'tool-start': WrenchIcon,
+  'tool-end': CheckIcon,
+  'subagent-start': ZapIcon,
+  'subagent-stop': ZapIcon,
+  'turn-end': SquareIcon,
+  'session-end': SquareIcon,
+  notification: BellIcon,
+};
+
+function elapsedSince(iso: string | null): string {
+  if (!iso) return '—';
+  const s = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000));
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m`;
+}
+
+function fmtClock(iso: string): string {
+  const d = new Date(iso);
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
 function stateClass(state: Activity['state']): string {

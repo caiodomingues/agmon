@@ -91,6 +91,22 @@ Agents started without a wrapper still appear on the dashboard, with a grey log 
 
 One limitation: with stdout on a pipe, most agents detect they are not on a TTY and fall back to plain output. That is ideal for one-shot runs like `claude -p "..."`. Full interactive TUIs may render degraded in the console.
 
+## Claude Code integration (optional)
+
+Claude Code can report what it is doing through hooks. agmon ships a set of async HTTP hooks that POST a small JSON payload to `http://127.0.0.1:4600/api/events` whenever a session starts, a prompt is submitted, a tool runs, a subagent spawns or a turn ends. The hooks cost zero tokens, since nothing is added to the model context, and they run detached, so the agent never waits on the dashboard.
+
+Install them into your Claude Code settings:
+
+```sh
+npm run hooks:install
+npm run hooks:install -- --dry-run   # print the resulting settings without writing
+npm run hooks:uninstall              # remove them again
+```
+
+The installer only touches the agmon hook entries, so any hooks you already configured stay in place. Restart Claude Code afterwards so it reloads its settings.
+
+Once a session is reporting, the graph node for that agent shows the model it is running, the tool it is executing right now, and a pulsing counter when subagents are active. The side panel adds a session block with the full model name, the number of tools executed so far, and a live feed of the last events with timestamps. Agents without the hooks installed keep working exactly as before, just without this extra detail.
+
 ## Configuration
 
 Everything lives in `config/harnesses.json`:

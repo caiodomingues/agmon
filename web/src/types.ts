@@ -35,6 +35,28 @@ export interface HistorySession {
   logId: string | null;
 }
 
+/** Live state of a Claude Code session, fed by its hooks. */
+export interface SessionInfo {
+  sessionId: string;
+  model: string | null;
+  currentTool: string | null;
+  currentToolSince: string | null;
+  activeSubagents: number;
+  toolCount: number;
+  lastEventAt: string | null;
+}
+
+export interface AgentEvent {
+  at: string;
+  /**
+   * 'session-start' | 'prompt' | 'tool-start' | 'tool-end' | 'subagent-start'
+   * | 'subagent-stop' | 'turn-end' | 'session-end' | 'notification'
+   */
+  kind: string;
+  label: string;
+  detail: string | null;
+}
+
 export interface ProcessNode {
   key: string;
   pid: number;
@@ -57,6 +79,8 @@ export interface ProcessNode {
   activity: Activity;
   /** 'cpu-idle' | 'ram-growth' */
   anomalies: string[];
+  /** Session state when hooks matched this process; null otherwise. */
+  session: SessionInfo | null;
 }
 
 export interface SnapshotMsg {
@@ -100,7 +124,29 @@ export interface AckMsg {
   message: string;
 }
 
-export type ServerMsg = SnapshotMsg | HelloMsg | LogLinesMsg | LogTailMsg | HistoryMsg | AckMsg;
+/** A single hook event, pushed as it is ingested. */
+export interface EventMsg {
+  type: 'event';
+  sessionId: string;
+  pid: number | null;
+  event: AgentEvent;
+}
+
+/** Buffered events of the active sessions, sent once per connection. */
+export interface EventLogMsg {
+  type: 'eventlog';
+  sessions: Record<string, AgentEvent[]>;
+}
+
+export type ServerMsg =
+  | SnapshotMsg
+  | HelloMsg
+  | LogLinesMsg
+  | LogTailMsg
+  | HistoryMsg
+  | AckMsg
+  | EventMsg
+  | EventLogMsg;
 
 export type ClientMsg =
   | { type: 'kill'; pid: number }

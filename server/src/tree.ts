@@ -134,6 +134,8 @@ export class ProcessTree {
         memHistory: history.mem,
         activity,
         anomalies: detectAnomalies(activity.state, history.mem, this.ramGrowthSamples),
+        // Filled by the SessionRegistry after the update, from hook events.
+        session: null,
         lastSeen: now,
       };
       this.nodes.set(key, node);

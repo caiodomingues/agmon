@@ -1,4 +1,4 @@
-import { createServer, type ServerResponse } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -8,6 +8,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { ProcessPoller } from './poller.js';
 import { ProcessTree } from './tree.js';
 import { LogWatcher } from './logs.js';
+import { SessionRegistry } from './events.js';
 import type {
   AgmonConfig,
   ClientMsg,
@@ -20,6 +21,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const HISTORY_WINDOW_MS = 24 * 60 * 60 * 1000;
 const HISTORY_MAX = 500;
 const LOG_ID_RE = /^[A-Za-z0-9._-]+$/;
+const EVENT_BODY_MAX = 256 * 1024;
 
 async function main(): Promise<void> {
   const config = JSON.parse(
@@ -35,6 +37,7 @@ async function main(): Promise<void> {
   const history = await readHistory(historyFile);
 
   const tree = new ProcessTree(config);
+  const sessions = new SessionRegistry();
   const clients = new Set<WebSocket>();
   let liveNodes: ProcessNode[] = [];
 
@@ -56,6 +59,8 @@ async function main(): Promise<void> {
       logWatcher.getBindings(),
       logWatcher.getRates(),
     );
+    sessions.resolvePids(nodes);
+    sessions.attach(nodes);
     liveNodes = nodes;
     if (justEnded.length > 0) {
       const sessions = justEnded.map(toSession);
@@ -72,6 +77,32 @@ async function main(): Promise<void> {
   const httpServer = createServer(async (req, res) => {
     try {
       const urlPath = (req.url ?? '/').split('?')[0];
+      if (urlPath === '/api/events') {
+        if (req.method !== 'POST') {
+          res.writeHead(405, { Allow: 'POST' }).end();
+          return;
+        }
+        const raw = await readBody(req, EVENT_BODY_MAX);
+        // Hooks must never be blocked by a rejected payload.
+        res.writeHead(202, { 'Content-Type': 'application/json' }).end('{"ok":true}');
+        if (raw === null) return;
+        let payload: unknown;
+        try {
+          payload = JSON.parse(raw);
+        } catch {
+          return;
+        }
+        const result = sessions.ingest(payload);
+        if (result?.event) {
+          broadcast({
+            type: 'event',
+            sessionId: result.sessionId,
+            pid: sessions.pidFor(result.sessionId),
+            event: result.event,
+          });
+        }
+        return;
+      }
       const exportMatch = /^\/api\/export\/(.+)$/.exec(urlPath);
       if (exportMatch) {
         await handleExport(
@@ -91,6 +122,10 @@ async function main(): Promise<void> {
       const body = await fs.readFile(filePath);
       res.writeHead(200, { 'Content-Type': contentType(filePath) }).end(body);
     } catch {
+      if (res.headersSent) {
+        res.end();
+        return;
+      }
       res.writeHead(404, { 'Content-Type': 'text/plain' })
         .end('agmon: frontend not built. Use "npm run dev" or run "npm run build" first.');
     }
@@ -108,6 +143,7 @@ async function main(): Promise<void> {
       ws.send(JSON.stringify({ type: 'logtail', ...tail } satisfies ServerMsg));
     }
     ws.send(JSON.stringify({ type: 'history', sessions: recentHistory(history) } satisfies ServerMsg));
+    ws.send(JSON.stringify({ type: 'eventlog', sessions: sessions.eventLog() } satisfies ServerMsg));
 
     ws.on('message', (raw) => {
       const msg = parseClientMsg(raw.toString());
@@ -184,7 +220,8 @@ async function main(): Promise<void> {
     });
   });
 
-  httpServer.listen(config.serverPort, () => {
+  // Loopback only: /api/events accepts unauthenticated writes.
+  httpServer.listen(config.serverPort, '127.0.0.1', () => {
     console.log(`[agmon] backend at http://localhost:${config.serverPort} (ws at /ws)`);
     console.log(`[agmon] wrapper logs at ${logsDir}`);
   });
@@ -254,6 +291,32 @@ async function handleExport(
     'Content-Disposition': `attachment; filename="agmon-${logId}.zip"`,
     'Content-Length': body.length,
   }).end(body);
+}
+
+/** Resolves null on overflow, transport error or empty body. */
+function readBody(req: IncomingMessage, max: number): Promise<string | null> {
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let done = false;
+    const finish = (value: string | null): void => {
+      if (done) return;
+      done = true;
+      resolve(value);
+    };
+    req.on('data', (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > max) {
+        finish(null);
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => finish(chunks.length > 0 ? Buffer.concat(chunks).toString('utf8') : null));
+    req.on('error', () => finish(null));
+    req.on('aborted', () => finish(null));
+  });
 }
 
 async function exists(file: string): Promise<boolean> {

@@ -13,12 +13,13 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
+      // The backend binds 127.0.0.1 only; "localhost" may resolve to ::1 first.
       '/ws': {
-        target: 'ws://localhost:4600',
+        target: 'ws://127.0.0.1:4600',
         ws: true,
       },
       '/api': {
-        target: 'http://localhost:4600',
+        target: 'http://127.0.0.1:4600',
       },
     },
   },

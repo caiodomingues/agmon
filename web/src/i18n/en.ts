@@ -46,6 +46,23 @@ export const en = {
   'panel.cmdCopied': 'command line copied',
   'panel.cmdCopyFailed': 'could not copy the command line',
 
+  'session.title': 'session',
+  'session.model': 'model',
+  'session.tools': '{count} tools',
+  'session.subagents': '{count} subagents',
+  'session.currentTool': '{tool} · {elapsed}',
+  'session.noEvents': 'no events yet',
+
+  'event.session-start': 'session started',
+  'event.prompt': 'prompt',
+  'event.tool-start': 'tool started',
+  'event.tool-end': 'tool finished',
+  'event.subagent-start': 'subagent started',
+  'event.subagent-stop': 'subagent stopped',
+  'event.turn-end': 'turn ended',
+  'event.session-end': 'session ended',
+  'event.notification': 'notification',
+
   'dialog.killTitle': 'Kill PID {pid}?',
   'dialog.killDescription':
     'This kills the whole process tree (taskkill /T /F): the harness and every child subprocess die immediately, with no chance to save state.',

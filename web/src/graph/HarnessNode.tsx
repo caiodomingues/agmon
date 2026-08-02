@@ -1,7 +1,7 @@
 import { memo, type CSSProperties } from 'react';
 import { Handle, Position } from 'reactflow';
 import type { NodeProps } from 'reactflow';
-import { TriangleAlert } from 'lucide-react';
+import { TriangleAlert, Wrench, Zap } from 'lucide-react';
 import type { ActivityState, HarnessDef, ProcessNode } from '../types';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
@@ -35,6 +35,13 @@ function fmtMinutes(ms: number): string {
   return `${Math.floor(ms / 60000)}m`;
 }
 
+/** 'claude-opus-4-20250514' -> 'opus-4'. */
+export function shortModel(model: string | null): string | null {
+  if (!model) return null;
+  const short = model.replace(/^claude-/, '').replace(/-\d{6,}$/, '');
+  return short.length > 0 ? short : model;
+}
+
 export const HarnessNode = memo(function HarnessNode({ data }: NodeProps<HarnessNodeData>): JSX.Element {
   const { t, has } = useI18n();
   const { proc, harness, selected, isNew } = data;
@@ -43,6 +50,8 @@ export const HarnessNode = memo(function HarnessNode({ data }: NodeProps<Harness
   const alive = !proc.endedAt;
   const state = proc.activity.state;
   const anomalies = alive ? proc.anomalies : [];
+  const session = proc.session;
+  const model = shortModel(session?.model ?? null);
 
   return (
     <div
@@ -117,6 +126,37 @@ export const HarnessNode = memo(function HarnessNode({ data }: NodeProps<Harness
         <div className="mt-0.5 truncate text-[10px] text-muted-foreground" title={proc.cwd ?? undefined}>
           {cwdName}
         </div>
+      )}
+      {session && (
+        // Fixed slot heights: the model / tool lines appear and vanish as events
+        // arrive, and reflowing the node would shift the whole graph layout.
+        <>
+          <div className="mt-1 flex min-h-[13px] items-center gap-1.5">
+            {model && (
+              <span className="truncate font-mono text-[10px] text-muted-foreground" title={session.model ?? undefined}>
+                {model}
+              </span>
+            )}
+            {session.activeSubagents > 0 && (
+              <span
+                className="ml-auto flex shrink-0 items-center gap-0.5 rounded-sm bg-muted px-1 text-[10px] tabular-nums motion-safe:animate-pulse"
+                style={{ color: harness?.color }}
+                title={t('session.subagents', { count: session.activeSubagents })}
+              >
+                <Zap className="size-2.5" />
+                {session.activeSubagents}
+              </span>
+            )}
+          </div>
+          <div className="flex min-h-[13px] items-center gap-1 text-[10px]" style={{ color: harness?.color }}>
+            {session.currentTool && (
+              <>
+                <Wrench className="size-2.5 shrink-0" />
+                <span className="truncate">{session.currentTool}</span>
+              </>
+            )}
+          </div>
+        </>
       )}
       <Handle type="source" position={Position.Bottom} className="opacity-0" />
     </div>

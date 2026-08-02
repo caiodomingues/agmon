@@ -3,7 +3,14 @@ import type { ImperativePanelHandle } from 'react-resizable-panels';
 import { Star, StarOff } from 'lucide-react';
 import { toast } from 'sonner';
 import { connectWs, type WsHandle } from './ws';
-import type { ClientMsg, HarnessDef, HistorySession, ProcessNode, ServerMsg } from './types';
+import type {
+  AgentEvent,
+  ClientMsg,
+  HarnessDef,
+  HistorySession,
+  ProcessNode,
+  ServerMsg,
+} from './types';
 import { ProcessGraph } from './graph/ProcessGraph';
 import { SidePanel } from './panel/SidePanel';
 import { Timeline } from './timeline/Timeline';
@@ -20,6 +27,7 @@ import {
 } from '@/components/ui/resizable';
 
 const MAX_LOG_LINES = 2000;
+const MAX_EVENTS_PER_SESSION = 100;
 const THEME_KEY = 'agmon-theme';
 const MUTE_KEY = 'agmon-mute';
 const PINNED_KEY = 'agmon-pinned-projects';
@@ -61,6 +69,9 @@ export default function App(): JSX.Element {
   const [processes, setProcesses] = useState<ProcessNode[]>([]);
   const [history, setHistory] = useState<HistorySession[]>([]);
   const [logs, setLogs] = useState<Record<string, string[]>>({});
+  const [events, setEvents] = useState<Record<string, AgentEvent[]>>({});
+  // Keeps the event feed reachable for processes whose snapshot has no session yet.
+  const [pidToSession, setPidToSession] = useState<Record<number, string>>({});
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [hiddenHarnesses, setHiddenHarnesses] = useState<Set<string>>(new Set());
   const [onlyAlive, setOnlyAlive] = useState(false);
@@ -202,6 +213,20 @@ export default function App(): JSX.Element {
           return { ...prev, [msg.logId]: merged.slice(-MAX_LOG_LINES) };
         });
         break;
+      case 'eventlog':
+        setEvents(msg.sessions);
+        break;
+      case 'event': {
+        const { sessionId, pid, event } = msg;
+        setEvents((prev) => {
+          const merged = [...(prev[sessionId] ?? []), event];
+          return { ...prev, [sessionId]: merged.slice(-MAX_EVENTS_PER_SESSION) };
+        });
+        if (pid != null) {
+          setPidToSession((prev) => (prev[pid] === sessionId ? prev : { ...prev, [pid]: sessionId }));
+        }
+        break;
+      }
     }
   }, []);
 
@@ -268,6 +293,10 @@ export default function App(): JSX.Element {
   }, [processes, hiddenHarnesses, onlyAlive, query, selectedProjects]);
 
   const selected = processes.find((p) => p.key === selectedKey) ?? null;
+  const selectedSessionId = selected
+    ? selected.session?.sessionId ?? pidToSession[selected.pid] ?? null
+    : null;
+  const selectedEvents = selectedSessionId ? events[selectedSessionId] ?? [] : null;
 
   const compareProc =
     compareKey && compareKey !== selectedKey
@@ -428,6 +457,7 @@ export default function App(): JSX.Element {
                       proc={selected}
                       harness={harnessById.get(selected.harnessId)}
                       logLines={selected.logId ? logs[selected.logId] ?? [] : null}
+                      events={selectedEvents}
                       onClose={closePanel}
                       onKill={(pid) => send({ type: 'kill', pid })}
                       onOpenLogDir={() =>
