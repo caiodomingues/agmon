@@ -3,11 +3,7 @@
   "retainEndedMs": 300000,
   "logsDir": "logs",
   "serverPort": 4600,
-  "ignorePatterns": [
-    "agmon",
-    "-mon\\.ps1",
-    "Win32_Process"
-  ],
+  "ignorePatterns": [],
   "harnesses": [
     {
       "id": "claude",

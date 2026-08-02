@@ -80,9 +80,12 @@ Edite `config/harnesses.json` e adicione uma entrada:
 }
 ```
 
-- `patterns` são regex (case-insensitive) aplicadas à linha de comando.
-- `ignorePatterns` (global) exclui falsos positivos — ex.: os próprios scripts
-  wrapper e o comando de polling.
+- `patterns` são regex (case-insensitive) aplicadas primeiro ao nome do
+  executável e depois à linha de comando completa. Shells (powershell, pwsh,
+  cmd, bash…) nunca são considerados harness — eles só invocam.
+- `ignorePatterns` (global) exclui falsos positivos adicionais pela cmdline.
+  Cuidado com padrões amplos: a cmdline de um agente contém o prompt dele, e
+  um prompt que mencione o padrão faria o processo sumir do grafo.
 - Reinicie o `npm run dev` e, se quiser logs, adicione uma função
   `aider-mon { agmon aider @args }` no seu `$PROFILE` (o `install-wrappers.ps1`
   mostra o formato).

@@ -12,6 +12,20 @@ interface TrackedNode extends ProcessNode {
   lastSeen: number;
 }
 
+// Shells apenas invocam harnesses, nunca SÃO um harness — sem isso, o
+// powershell que roda o wrapper (cmdline contém "agmon.ps1 opencode ...")
+// viraria um nó falso.
+const SHELL_NAMES = new Set([
+  'powershell.exe',
+  'pwsh.exe',
+  'cmd.exe',
+  'conhost.exe',
+  'bash.exe',
+  'sh.exe',
+  'zsh.exe',
+  'wsl.exe',
+]);
+
 export class ProcessTree {
   private nodes = new Map<string, TrackedNode>();
   private harnessRegexes: { id: string; regexes: RegExp[] }[];
@@ -80,11 +94,16 @@ export class ProcessTree {
   }
 
   private matchHarness(p: PolledProcess): string | null {
-    const haystack = p.cmd ?? p.name;
-    if (!haystack) return null;
-    if (this.ignoreRegexes.some((r) => r.test(haystack))) return null;
+    if (!p.name || SHELL_NAMES.has(p.name.toLowerCase())) return null;
+    const cmd = p.cmd ?? p.name;
+    if (this.ignoreRegexes.some((r) => r.test(cmd))) return null;
+    // O nome do executável decide primeiro: a cmdline carrega o prompt do
+    // agente, e um prompt que cite "claude" classificaria errado um opencode.
     for (const h of this.harnessRegexes) {
-      if (h.regexes.some((r) => r.test(haystack))) return h.id;
+      if (h.regexes.some((r) => r.test(p.name))) return h.id;
+    }
+    for (const h of this.harnessRegexes) {
+      if (h.regexes.some((r) => r.test(cmd))) return h.id;
     }
     return null;
   }

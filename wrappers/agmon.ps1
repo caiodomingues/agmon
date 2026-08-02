@@ -51,11 +51,15 @@ $meta = @{
 
 Write-Host "[agmon] $Harness iniciado com log em $logFile" -ForegroundColor DarkGray
 
+# Em PS5.1, `2>&1` num exe nativo embrulha cada linha de stderr em ErrorRecord;
+# com EAP=Stop isso mata o wrapper na primeira linha. Continue + "$_" achata
+# tudo para texto puro antes do Tee.
+$ErrorActionPreference = 'Continue'
 try {
     if ($HarnessArgs) {
-        & $Harness @HarnessArgs 2>&1 | Tee-Object -FilePath $logFile
+        & $Harness @HarnessArgs 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath $logFile
     } else {
-        & $Harness 2>&1 | Tee-Object -FilePath $logFile
+        & $Harness 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath $logFile
     }
     exit $LASTEXITCODE
 } finally {
