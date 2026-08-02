@@ -32,18 +32,18 @@ export interface Activity {
   logLinesPerMin: number | null;
 }
 
-/** Raw row parsed from the PowerShell/CIM poll. */
+/** Raw row produced by the per-platform poller. */
 export interface RawProcess {
   pid: number;
   ppid: number;
   name: string;
   cmd: string | null;
-  /** ISO-8601 UTC; null when access is denied. */
+  /** ISO-8601 UTC; null when unreadable. */
   created: string | null;
-  /** WorkingSetSize in bytes; null when access is denied. */
+  /** Resident memory in bytes; null when unreadable. */
   mem: number | null;
-  /** Kernel + user CPU time in 100ns units; null when access is denied. */
-  cpu: number | null;
+  /** Accumulated kernel + user CPU time in milliseconds; null when unreadable. */
+  cpuMs: number | null;
 }
 
 /** A live non-harness descendant of a tracked harness node. */

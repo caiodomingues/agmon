@@ -2,6 +2,11 @@
   "name": "agmon",
   "private": true,
   "version": "0.1.0",
+  "description": "Local real-time dashboard for monitoring AI coding agents as processes, with a parent-child invocation graph, live logs and timelines.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
   "workspaces": [
     "server",
     "web"

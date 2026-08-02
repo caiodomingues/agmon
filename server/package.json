@@ -2,6 +2,11 @@
   "name": "agmon-server",
   "private": true,
   "version": "0.1.0",
+  "description": "agmon backend: process poller, harness tree, log tailing and WebSocket API.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",

@@ -49,6 +49,22 @@ const SHELL_NAMES = new Set([
   'sh.exe',
   'zsh.exe',
   'wsl.exe',
+  'powershell',
+  'pwsh',
+  'cmd',
+  'bash',
+  'sh',
+  'zsh',
+  'fish',
+  'dash',
+  'ksh',
+  'csh',
+  'tcsh',
+  'tmux',
+  'screen',
+  'script',
+  'login',
+  'sshd',
 ]);
 
 export class ProcessTree {

@@ -1,86 +1,112 @@
-# agmon — monitor local de agentes de código
+# agmon
 
-Dashboard web local para acompanhar em tempo real os harnesses de código rodando
-no Windows (Claude Code, Codex, OpenCode, KimiCLI), incluindo a relação
-**pai → filho** quando um harness invoca outro, e o stream de logs dos processos
-iniciados via wrapper.
+A local, real-time dashboard for monitoring AI coding agents (Claude Code, Codex, OpenCode, Kimi CLI) as operating-system processes — with a parent → child invocation graph, live log streaming, and timelines.
 
-## Como rodar
+<!-- screenshot here -->
 
-```powershell
+## Features
+
+- **Invocation graph** — every running agent as a node, linked to the nearest agent ancestor; intermediate shells (`bash`, `zsh`, `pwsh`, `cmd`, …) are collapsed, so "Claude launched OpenCode" shows up as a direct edge.
+- **Live log streaming** — opt-in wrappers capture an agent's stdout/stderr and the dashboard tails it in a side panel with search and auto-scroll.
+- **CPU / RAM sparklines** — per-process history sampled on every poll.
+- **Activity states and anomaly alerts** — idle detection and sustained RAM growth are flagged on the node.
+- **Side-by-side log compare** — pin two processes and read their output next to each other.
+- **Timeline** — start/end bars for every process seen in the current session.
+- **Persistent history and session export** — finished sessions are kept on disk and can be downloaded as a zip containing the log.
+- **Project filters** — filter the graph by working directory / harness.
+- **Keyboard shortcuts** and a **dark/light** theme.
+
+## Requirements
+
+- Node.js >= 20
+- Windows 10/11, Linux, or macOS
+
+Windows is by far the most tested platform — agmon started there. Linux and macOS support is new; issues and reports are very welcome.
+
+## Quick start
+
+```sh
 npm install
 npm run dev
 ```
 
-Abra **http://localhost:5173**. O backend sobe em `:4600` (WebSocket em `/ws`)
-e o Vite faz o proxy automaticamente.
+Open **http://localhost:5173**. The backend listens on `:4600` (WebSocket at `/ws`) and Vite proxies to it.
 
-Modo produção (frontend buildado, tudo numa porta):
+Production (built frontend, single port):
 
-```powershell
+```sh
 npm run build
 npm start   # http://localhost:4600
 ```
 
-## Como funciona
+## How it works
 
-- O backend faz polling a cada 2s de `Get-CimInstance Win32_Process` via
-  PowerShell, calcula CPU% por delta e reconstrói a árvore de processos.
-- Um processo é considerado harness quando sua linha de comando bate com os
-  padrões de `config/harnesses.json`. A aresta no grafo liga cada harness ao
-  **ancestral harness mais próximo** — shells intermediários (cmd, bash,
-  powershell) são colapsados, então "Claude invocou o OpenCode" aparece como
-  uma aresta direta.
-- Processos sem permissão de leitura (campos nulos no CIM) não quebram o
-  polling; aparecem com CPU/RAM/cmdline indisponíveis.
-- Processos finalizados ficam esmaecidos por 5 minutos (`retainEndedMs`).
+agmon polls the process table every 2 seconds (`pollIntervalMs`), computes CPU% from the delta of accumulated CPU time, and rebuilds the tree.
 
-## Wrappers de log (opcionais)
+- **Windows** — a PowerShell `Get-CimInstance Win32_Process` query per poll.
+- **Linux** — reads `/proc` directly (`stat`, `cmdline`, `statm`); no child processes are spawned per poll.
+- **macOS** — one `ps -axo pid=,ppid=,rss=,time=,lstart=,command=` per poll.
 
-**Os wrappers não são necessários para o monitoramento.** Qualquer harness
-iniciado normalmente aparece no dashboard com árvore, CPU/RAM e timeline; o
-wrapper só adiciona a captura de logs para o painel lateral — o Windows não
-permite ler o stdout de um processo já em execução, então essa captura é
-opt-in no momento de iniciar. Instale as funções no seu perfil do
-PowerShell (idempotente):
+A process counts as an agent when its executable name or full command line matches one of the regexes in `config/harnesses.json`. Shells never count as agents — they only invoke. Each agent node is attached to its **nearest agent ancestor**, which is what collapses the shells in between.
+
+Known limitation of the command-line heuristic: an agent's command line often contains its own prompt, so an unrelated process whose command line merely *mentions* a harness name (for example a grep for `claude`) can show up as a node. Narrow the patterns or use `ignorePatterns` if this becomes noisy.
+
+Processes whose details cannot be read (permission denied, or the process exited mid-poll) are skipped without breaking the poll. Finished processes stay dimmed on the graph for 5 minutes (`retainEndedMs`).
+
+## Log capture wrappers (optional)
+
+**The wrappers are not required for monitoring.** Any agent started normally shows up with its tree, CPU/RAM, and timeline. The wrappers only add log capture: no OS lets you attach to the stdout of a process that is already running, so capture has to be opted into at launch time.
+
+Install the shell functions (idempotent):
 
 ```powershell
+# Windows, PowerShell
 .\wrappers\install-wrappers.ps1
 ```
 
-Depois, num terminal novo:
+```sh
+# Linux / macOS, bash or zsh
+bash wrappers/install-wrappers.sh
+```
 
-```powershell
-claude-mon -p "explique este repo"
+Then, in a new terminal:
+
+```sh
+claude-mon -p "explain this repo"
 codex-mon ...
 opencode-mon run "fix tests"
 kimi-mon ...
-# ou a forma genérica:
-agmon <comando> <args...>
+# or the generic form:
+agmon <command> <args...>
 ```
 
-As funções valem para **PowerShell** (sessão nova após instalar). No
-**cmd.exe**, use o shim `wrappers\agmon.cmd` — chame pelo caminho completo ou
-adicione a pasta `wrappers` ao PATH:
+On Windows `cmd.exe`, use the `wrappers\agmon.cmd` shim by full path, or add `wrappers` to your `PATH`:
 
 ```cmd
-E:\Repos\agmon\wrappers\agmon.cmd claude -p "..."
+C:\path\to\agmon\wrappers\agmon.cmd claude -p "..."
 ```
 
-O wrapper redireciona stdout/stderr para `logs/<harness>-<timestamp>-<pid>.log`
-(mantendo o output no console via `Tee-Object`) e grava um `.meta.json` com o
-PID do wrapper. O backend faz tail do arquivo e associa o log ao nó do grafo
-cujo ancestral é esse PID.
+The wrapper writes the combined output to `logs/<harness>-<timestamp>-<pid>.log` (still echoing to your console) plus a `.meta.json` recording the wrapper PID. The backend tails the file and attaches the log to whichever graph node descends from that PID.
 
-- Agentes iniciados **sem** wrapper aparecem normalmente no dashboard, com o
-  indicador de log cinza e um aviso no painel lateral.
-- Limitação: com stdout em pipe, o harness detecta "não-TTY" e cai para modo
-  plain — ideal para execuções tipo `claude -p`; TUIs interativas completas
-  podem renderizar degradadas no console.
+- Agents started **without** a wrapper still appear on the dashboard, with a grey log indicator and a note in the side panel.
+- Limitation: with stdout on a pipe, most agents detect "not a TTY" and fall back to plain output. That is ideal for one-shot runs like `claude -p "…"`; full interactive TUIs may render degraded in the console.
 
-## Adicionando um novo harness
+## Configuration
 
-Edite `config/harnesses.json` e adicione uma entrada:
+`config/harnesses.json`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `pollIntervalMs` | number | Process polling interval, in milliseconds. |
+| `retainEndedMs` | number | How long finished processes stay visible (dimmed) on the graph. |
+| `logsDir` | string | Directory the wrappers write logs to, relative to the repo root. |
+| `serverPort` | number | Backend HTTP/WebSocket port. |
+| `ignorePatterns` | string[] | Regexes matched against the command line; a hit excludes the process entirely. |
+| `activity.idleMinutes` | number | Minutes without meaningful CPU before a process is marked idle. |
+| `activity.ramGrowthSamples` | number | Consecutive samples of rising RAM required to raise a growth anomaly. |
+| `harnesses[]` | object[] | The agents to detect (see below). |
+
+Adding a new agent:
 
 ```json
 {
@@ -91,27 +117,34 @@ Edite `config/harnesses.json` e adicione uma entrada:
 }
 ```
 
-- `patterns` são regex (case-insensitive) aplicadas primeiro ao nome do
-  executável e depois à linha de comando completa. Shells (powershell, pwsh,
-  cmd, bash…) nunca são considerados harness — eles só invocam.
-- `ignorePatterns` (global) exclui falsos positivos adicionais pela cmdline.
-  Cuidado com padrões amplos: a cmdline de um agente contém o prompt dele, e
-  um prompt que mencione o padrão faria o processo sumir do grafo.
-- Reinicie o `npm run dev` e, se quiser logs, adicione uma função
-  `aider-mon { agmon aider @args }` no seu `$PROFILE` (o `install-wrappers.ps1`
-  mostra o formato).
+`patterns` are case-insensitive regexes, applied first to the executable name and then to the full command line. Be careful with broad `ignorePatterns`: an agent's command line contains its prompt, so a prompt that mentions the pattern would make that process disappear from the graph.
 
-## Estrutura
+Restart `npm run dev` after editing the config. For log capture, add a matching wrapper function (`aider-mon`) to your shell profile — the installer scripts show the format.
 
-```
-config/harnesses.json   padrões de detecção, cores, intervalos
-server/src/poller.ts    polling CIM + CPU%
-server/src/tree.ts      árvore de invocação + matching de harness/log
-server/src/logs.ts      tail incremental dos logs dos wrappers
-server/src/index.ts     WebSocket + estático (produção)
-web/src/graph/          grafo React Flow (layout dagre)
-web/src/panel/          painel lateral com logs, busca e auto-scroll
-web/src/timeline/       timeline de início/fim dos processos
-wrappers/               agmon.ps1 + wrappers por harness + instalador
-logs/                   saída dos wrappers (git-ignorado)
-```
+## Keyboard shortcuts
+
+| Key | Action |
+| --- | --- |
+| `/` | Focus the search box |
+| `Esc` | Blur search, or close the side panel |
+| `↑` / `↓` | Select the previous / next process |
+| `t` | Toggle dark / light theme |
+
+## HTTP API
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/api/export/<logId>` | Download a zip with the session's log and metadata. |
+
+## Notes
+
+- Session history is persisted to `data/history.jsonl`.
+- The UI is currently in Brazilian Portuguese. Contributions for i18n are welcome.
+
+## Contributing
+
+Issues and pull requests are welcome — bug reports from Linux and macOS especially. Run `npm run typecheck` before submitting, and keep changes focused.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

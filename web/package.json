@@ -2,6 +2,11 @@
   "name": "agmon-web",
   "private": true,
   "version": "0.1.0",
+  "description": "agmon frontend: React dashboard for the process graph, logs, timeline and history.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",
