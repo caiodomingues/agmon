@@ -16,13 +16,16 @@
   e caem para modo plain/print. Ideal para execuções tipo `claude -p`; TUIs
   interativas completas podem renderizar de forma degradada.
 #>
-param(
-    [Parameter(Mandatory = $true, Position = 0)]
-    [string]$Harness,
-
-    [Parameter(ValueFromRemainingArguments = $true)]
-    [string[]]$HarnessArgs
-)
+# Sem bloco param(): atributos [Parameter()] tornariam o script "advanced" e
+# os parâmetros comuns capturariam flags do harness (ex.: `-p` casa com
+# -PipelineVariable). Com $args puro, tudo passa adiante intacto.
+if ($args.Count -lt 1) {
+    Write-Error 'uso: agmon <harness> [args...]'
+    exit 64
+}
+$Harness = [string]$args[0]
+$HarnessArgs = @()
+if ($args.Count -gt 1) { $HarnessArgs = @($args[1..($args.Count - 1)]) }
 
 $ErrorActionPreference = 'Stop'
 
