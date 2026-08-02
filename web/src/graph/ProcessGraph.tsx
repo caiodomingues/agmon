@@ -1,0 +1,95 @@
+import { useMemo } from 'react';
+import ReactFlow, { Background, Controls, MarkerType } from 'reactflow';
+import type { Edge, Node } from 'reactflow';
+import 'reactflow/dist/style.css';
+import dagre from '@dagrejs/dagre';
+import type { HarnessDef, ProcessNode } from '../types';
+import { HarnessNode, type HarnessNodeData } from './HarnessNode';
+
+const NODE_TYPES = { harness: HarnessNode };
+const NODE_W = 230;
+const NODE_H = 64;
+const NEW_MS = 3000;
+
+interface Props {
+  processes: ProcessNode[];
+  harnessById: Map<string, HarnessDef>;
+  selectedKey: string | null;
+  onSelect: (key: string) => void;
+  firstSeen: Map<string, number>;
+}
+
+export function ProcessGraph({ processes, harnessById, selectedKey, onSelect, firstSeen }: Props): JSX.Element {
+  const { nodes, edges } = useMemo(
+    () => buildGraph(processes, harnessById, selectedKey, firstSeen),
+    [processes, harnessById, selectedKey, firstSeen],
+  );
+
+  return (
+    <ReactFlow
+      nodes={nodes}
+      edges={edges}
+      nodeTypes={NODE_TYPES}
+      onNodeClick={(_, node) => onSelect(node.id)}
+      fitView
+      fitViewOptions={{ padding: 0.3, maxZoom: 1.2 }}
+      proOptions={{ hideAttribution: true }}
+      nodesDraggable={false}
+      nodesConnectable={false}
+      minZoom={0.2}
+    >
+      <Background color="#23262d" gap={24} />
+      <Controls showInteractive={false} />
+    </ReactFlow>
+  );
+}
+
+function buildGraph(
+  processes: ProcessNode[],
+  harnessById: Map<string, HarnessDef>,
+  selectedKey: string | null,
+  firstSeen: Map<string, number>,
+): { nodes: Node<HarnessNodeData>[]; edges: Edge[] } {
+  const g = new dagre.graphlib.Graph();
+  g.setGraph({ rankdir: 'TB', nodesep: 30, ranksep: 60 });
+  g.setDefaultEdgeLabel(() => ({}));
+
+  const keys = new Set(processes.map((p) => p.key));
+  for (const p of processes) g.setNode(p.key, { width: NODE_W, height: NODE_H });
+  for (const p of processes) {
+    if (p.parentKey && keys.has(p.parentKey)) g.setEdge(p.parentKey, p.key);
+  }
+  dagre.layout(g);
+
+  const now = Date.now();
+  const nodes: Node<HarnessNodeData>[] = processes.map((p) => {
+    const pos = g.node(p.key);
+    return {
+      id: p.key,
+      type: 'harness',
+      position: { x: pos.x - NODE_W / 2, y: pos.y - NODE_H / 2 },
+      data: {
+        proc: p,
+        harness: harnessById.get(p.harnessId),
+        selected: p.key === selectedKey,
+        isNew: now - (firstSeen.get(p.key) ?? 0) < NEW_MS && p.endedAt === null,
+      },
+    };
+  });
+
+  const edges: Edge[] = processes
+    .filter((p) => p.parentKey && keys.has(p.parentKey))
+    .map((p) => {
+      const color = harnessById.get(p.harnessId)?.color ?? '#666';
+      return {
+        id: `${p.parentKey}->${p.key}`,
+        source: p.parentKey!,
+        target: p.key,
+        animated: p.endedAt === null,
+        style: { stroke: color, opacity: p.endedAt ? 0.3 : 0.9 },
+        markerEnd: { type: MarkerType.ArrowClosed, color },
+      };
+    });
+
+  return { nodes, edges };
+}

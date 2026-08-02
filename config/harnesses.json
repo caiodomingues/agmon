@@ -1,0 +1,37 @@
+{
+  "pollIntervalMs": 2000,
+  "retainEndedMs": 300000,
+  "logsDir": "logs",
+  "serverPort": 4600,
+  "ignorePatterns": [
+    "agmon",
+    "-mon\\.ps1",
+    "Win32_Process"
+  ],
+  "harnesses": [
+    {
+      "id": "claude",
+      "label": "Claude Code",
+      "color": "#D97757",
+      "patterns": ["\\bclaude\\b", "claude-code"]
+    },
+    {
+      "id": "codex",
+      "label": "Codex",
+      "color": "#10A37F",
+      "patterns": ["\\bcodex\\b"]
+    },
+    {
+      "id": "opencode",
+      "label": "OpenCode",
+      "color": "#4C8BF5",
+      "patterns": ["\\bopencode\\b"]
+    },
+    {
+      "id": "kimi",
+      "label": "KimiCLI",
+      "color": "#9B59B6",
+      "patterns": ["\\bkimi\\b"]
+    }
+  ]
+}
