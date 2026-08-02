@@ -22,7 +22,7 @@ interface TrackedNode extends ProcessNode {
 interface ActivityCounters {
   activeMs: number;
   idleMs: number;
-  /** Tempo acumulado desde a última amostra com cpu acima do limiar. */
+  /** Time accumulated since the last sample with CPU above the threshold. */
   idleStreakMs: number;
   lastPollAt: number | null;
 }
@@ -34,12 +34,12 @@ const IDLE_CPU_PERCENT = 1;
 const DEFAULT_IDLE_MINUTES = 5;
 const DEFAULT_RAM_GROWTH_SAMPLES = 30;
 const RAM_GROWTH_RATIO = 0.2;
-/** Colchão para o ruído de amostragem do working set. */
+/** Headroom for working-set sampling noise. */
 const RAM_DIP_TOLERANCE_MB = 1;
 
-// Shells apenas invocam harnesses, nunca SÃO um harness — sem isso, o
-// powershell que roda o wrapper (cmdline contém "agmon.ps1 opencode ...")
-// viraria um nó falso.
+// Shells only invoke harnesses, they never ARE one: without this the
+// powershell running the wrapper (its cmdline contains "agmon.ps1 opencode
+// ...") would show up as a bogus node.
 const SHELL_NAMES = new Set([
   'powershell.exe',
   'pwsh.exe',
@@ -87,7 +87,6 @@ export class ProcessTree {
     this.ignoreRegexes = config.ignorePatterns.map((p) => new RegExp(p, 'i'));
   }
 
-  /** Ingest a full poll and return the current set of nodes to display. */
   update(
     procs: PolledProcess[],
     bindings: LogBinding[],
@@ -121,7 +120,7 @@ export class ProcessTree {
         pid: p.pid,
         ppid: p.ppid,
         name: p.name,
-        cmd: p.cmd ?? '(sem permissão para ler a linha de comando)',
+        cmd: p.cmd ?? '(command line not readable: access denied)',
         harnessId,
         startedAt: p.created,
         endedAt: null,
@@ -149,7 +148,7 @@ export class ProcessTree {
         this.counters.delete(node.key);
         justEnded.push(toPublic(node));
       }
-      // A dead parent stays valid (it is still tracked); only prune the edge
+      // A dead parent stays valid while still tracked; the edge is only pruned
       // once the parent node itself has been purged.
       if (node.parentKey && !this.nodes.has(node.parentKey)) {
         node.parentKey = null;
@@ -196,8 +195,8 @@ export class ProcessTree {
       counters = { activeMs: 0, idleMs: 0, idleStreakMs: 0, lastPollAt: null };
       this.counters.set(key, counters);
     }
-    // Um poll atrasado (ou o backend suspenso) não deve inflar os contadores
-    // além de um intervalo nominal.
+    // A late poll (or a suspended backend) must not inflate the counters
+    // beyond a few nominal intervals.
     const elapsed =
       counters.lastPollAt === null
         ? this.config.pollIntervalMs
@@ -227,10 +226,7 @@ export class ProcessTree {
     };
   }
 
-  /**
-   * Live non-harness descendants: the walk stops at any harness process, which
-   * owns its own node (and therefore its own subtree) in the graph.
-   */
+  /** The walk stops at any harness process, which owns its own node/subtree. */
   private collectChildren(
     root: PolledProcess,
     byPpid: Map<number, PolledProcess[]>,
@@ -260,8 +256,8 @@ export class ProcessTree {
     if (!p.name || SHELL_NAMES.has(p.name.toLowerCase())) return null;
     const cmd = p.cmd ?? p.name;
     if (this.ignoreRegexes.some((r) => r.test(cmd))) return null;
-    // O nome do executável decide primeiro: a cmdline carrega o prompt do
-    // agente, e um prompt que cite "claude" classificaria errado um opencode.
+    // The executable name decides first: the cmdline carries the agent prompt,
+    // and a prompt mentioning "claude" would misclassify an opencode process.
     for (const h of this.harnessRegexes) {
       if (h.regexes.some((r) => r.test(p.name))) return h.id;
     }
@@ -272,9 +268,8 @@ export class ProcessTree {
   }
 
   /**
-   * Walks the parent chain in the full process table and returns the nearest
-   * ancestor that is itself a harness — intermediate shells (cmd, powershell,
-   * bash) are collapsed so the graph shows "claude invoked opencode" directly.
+   * Intermediate shells are collapsed so the graph shows "claude invoked
+   * opencode" directly.
    */
   private nearestHarnessAncestor(
     p: PolledProcess,

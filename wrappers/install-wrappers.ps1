@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-  Adiciona funções `agmon`, `claude-mon`, `codex-mon`, `opencode-mon` e
-  `kimi-mon` ao seu $PROFILE do PowerShell (opt-in, idempotente).
+  Adds `agmon`, `claude-mon`, `codex-mon`, `opencode-mon` and `kimi-mon`
+  functions to your PowerShell $PROFILE (opt-in, idempotent).
 #>
 $marker = '# >>> agmon wrappers >>>'
 $endMarker = '# <<< agmon wrappers <<<'
@@ -26,9 +26,9 @@ if ($content -and $content.Contains($marker)) {
     $pattern = [regex]::Escape($marker) + '[\s\S]*?' + [regex]::Escape($endMarker)
     $content = [regex]::Replace($content, $pattern, $block.TrimEnd())
     Set-Content -Path $PROFILE -Value $content -Encoding UTF8
-    Write-Host "agmon: wrappers atualizados em $PROFILE"
+    Write-Host "agmon: wrappers updated in $PROFILE"
 } else {
     Add-Content -Path $PROFILE -Value "`n$block" -Encoding UTF8
-    Write-Host "agmon: wrappers instalados em $PROFILE"
+    Write-Host "agmon: wrappers installed in $PROFILE"
 }
-Write-Host 'Abra um novo terminal (ou rode ". $PROFILE") e use: claude-mon, codex-mon, opencode-mon, kimi-mon'
+Write-Host 'Open a new terminal (or run ". $PROFILE") and use: claude-mon, codex-mon, opencode-mon, kimi-mon'

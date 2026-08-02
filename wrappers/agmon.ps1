@@ -1,26 +1,25 @@
 <#
 .SYNOPSIS
-  Inicia um harness de código com captura de stdout/stderr para a pasta logs/
-  do agmon, mantendo o output visível no console via Tee-Object.
+  Runs a coding harness, capturing stdout/stderr into agmon's logs/ folder
+  while keeping the output visible on the console.
 
 .EXAMPLE
-  .\agmon.ps1 claude -p "explique este repo"
+  .\agmon.ps1 claude -p "explain this repo"
   .\agmon.ps1 opencode run "fix the tests"
 
 .NOTES
-  O meta file grava o PID DESTE processo PowerShell (wrapperPid); o backend
-  associa o log a qualquer processo harness que seja este PID ou descendente
-  dele — por isso funciona mesmo quando o harness real é um node.exe filho.
+  The meta file records the PID of THIS PowerShell process (wrapperPid); the
+  backend binds the log to any harness process that is this PID or one of its
+  descendants, so it also works when the real harness is a child node.exe.
 
-  Limitação: com stdout redirecionado por pipe, harnesses detectam "não-TTY"
-  e caem para modo plain/print. Ideal para execuções tipo `claude -p`; TUIs
-  interativas completas podem renderizar de forma degradada.
+  With stdout on a pipe, harnesses detect "not a TTY" and fall back to plain
+  output; full interactive TUIs may render degraded.
 #>
-# Sem bloco param(): atributos [Parameter()] tornariam o script "advanced" e
-# os parâmetros comuns capturariam flags do harness (ex.: `-p` casa com
-# -PipelineVariable). Com $args puro, tudo passa adiante intacto.
+# No param() block: [Parameter()] attributes would make this an "advanced"
+# script and the common parameters would swallow harness flags (`-p` matches
+# -PipelineVariable). With plain $args everything is passed through intact.
 if ($args.Count -lt 1) {
-    Write-Error 'uso: agmon <harness> [args...]'
+    Write-Error 'usage: agmon <harness> [args...]'
     exit 64
 }
 $Harness = [string]$args[0]
@@ -35,7 +34,7 @@ if (-not (Test-Path $logsDir)) { New-Item -ItemType Directory -Path $logsDir | O
 
 $cmd = Get-Command $Harness -ErrorAction SilentlyContinue
 if ($null -eq $cmd) {
-    Write-Error "agmon: comando '$Harness' não encontrado no PATH."
+    Write-Error "agmon: command '$Harness' not found in PATH."
     exit 127
 }
 
@@ -53,17 +52,17 @@ $meta = @{
 } | ConvertTo-Json -Compress
 [System.IO.File]::WriteAllText($metaFile, $meta)
 
-Write-Host "[agmon] $Harness iniciado com log em $logFile" -ForegroundColor DarkGray
+Write-Host "[agmon] $Harness started, logging to $logFile" -ForegroundColor DarkGray
 
-# Harnesses modernos emitem UTF-8; sem isto o PS decodifica como codepage OEM
-# e acentos viram '?' no log e no console.
+# Harnesses emit UTF-8; without this PowerShell decodes as the OEM codepage
+# and accented characters turn into '?' in the log and on the console.
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $OutputEncoding = [System.Text.Encoding]::UTF8
 
-# Em PS5.1, `2>&1` num exe nativo embrulha cada linha de stderr em ErrorRecord;
-# com EAP=Stop isso mata o wrapper na primeira linha. Continue + "$_" achata
-# tudo para texto puro. Tee-Object gravaria UTF-16 no PS5.1, por isso o
-# StreamWriter UTF-8 explícito.
+# On PS 5.1 `2>&1` on a native exe wraps every stderr line in an ErrorRecord,
+# which with EAP=Stop kills the wrapper on the first line; Continue + "$_"
+# flattens everything to plain text. Tee-Object would write UTF-16 on PS 5.1,
+# hence the explicit UTF-8 StreamWriter.
 $ErrorActionPreference = 'Continue'
 $writer = [System.IO.StreamWriter]::new($logFile, $true, [System.Text.UTF8Encoding]::new($false))
 $writer.AutoFlush = $true
@@ -75,6 +74,6 @@ try {
     }
     exit $LASTEXITCODE
 } finally {
-    $writer.WriteLine("[agmon] processo encerrado em $((Get-Date).ToString('o'))")
+    $writer.WriteLine("[agmon] process ended at $((Get-Date).ToString('o'))")
     $writer.Close()
 }

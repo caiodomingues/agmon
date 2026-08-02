@@ -79,7 +79,7 @@
   }
 }
 
-/* Nó do grafo: cor por harness via CSS var setada inline pelo componente. */
+/* --harness-color is set inline by HarnessNode. */
 .hnode-new {
   animation: node-pop 1.2s ease-out;
 }

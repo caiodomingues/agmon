@@ -15,11 +15,11 @@ export type ActivityState = 'active' | 'idle' | 'idle-long';
 
 export interface Activity {
   state: ActivityState;
-  /** Soma dos intervalos de poll com cpuPercent > 1. */
+  /** Summed poll intervals with cpuPercent above the idle threshold. */
   activeMs: number;
-  /** Soma dos intervalos de poll com cpuPercent <= 1 (processo vivo). */
+  /** Summed poll intervals at or below the idle threshold, while alive. */
   idleMs: number;
-  /** Linhas de log recebidas nos últimos 60s; null sem wrapper (sem logId). */
+  /** Log lines in the last 60s; null when the process has no wrapper log. */
   logLinesPerMin: number | null;
 }
 
@@ -31,7 +31,7 @@ export interface HistorySession {
   startedAt: string;
   endedAt: string;
   cwd: string | null;
-  /** null em linhas antigas do jsonl, gravadas antes do campo existir. */
+  /** null on jsonl rows written before this field existed. */
   logId: string | null;
 }
 
@@ -104,5 +104,5 @@ export type ServerMsg = SnapshotMsg | HelloMsg | LogLinesMsg | LogTailMsg | Hist
 
 export type ClientMsg =
   | { type: 'kill'; pid: number }
-  /** logId presente e válido → Explorer abre selecionando o arquivo de log. */
+  /** With a valid logId the file manager opens with the log file selected. */
   | { type: 'openLogDir'; logId?: string };

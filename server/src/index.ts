@@ -62,7 +62,7 @@ async function main(): Promise<void> {
       history.push(...sessions);
       void fs
         .appendFile(historyFile, sessions.map((s) => `${JSON.stringify(s)}\n`).join(''), 'utf8')
-        .catch((err: Error) => console.error('[agmon] histórico não gravado:', err.message));
+        .catch((err: Error) => console.error('[agmon] history not persisted:', err.message));
     }
     broadcast({ type: 'snapshot', now: new Date().toISOString(), processes: nodes });
   });
@@ -70,8 +70,6 @@ async function main(): Promise<void> {
 
   const webDist = path.join(ROOT, 'web', 'dist');
   const httpServer = createServer(async (req, res) => {
-    // Static hosting of the built frontend (production mode). In dev, Vite
-    // serves the frontend and proxies /ws here.
     try {
       const urlPath = (req.url ?? '/').split('?')[0];
       const exportMatch = /^\/api\/export\/(.+)$/.exec(urlPath);
@@ -94,7 +92,7 @@ async function main(): Promise<void> {
       res.writeHead(200, { 'Content-Type': contentType(filePath) }).end(body);
     } catch {
       res.writeHead(404, { 'Content-Type': 'text/plain' })
-        .end('agmon: frontend não buildado. Use "npm run dev" ou rode "npm run build" antes.');
+        .end('agmon: frontend not built. Use "npm run dev" or run "npm run build" first.');
     }
   });
 
@@ -156,8 +154,8 @@ async function main(): Promise<void> {
           });
           return;
         }
-        // Sem equivalente a taskkill /T: os descendentes rastreados são mortos
-        // um a um, e um deles pode já ter saído sozinho.
+        // No `taskkill /T` equivalent: tracked descendants are killed one by
+        // one, and some may already be gone with the parent.
         try {
           process.kill(msg.pid, 'SIGKILL');
         } catch (err) {
@@ -168,7 +166,7 @@ async function main(): Promise<void> {
           try {
             process.kill(child.pid, 'SIGKILL');
           } catch {
-            // Já saiu junto com o pai.
+            /* already gone */
           }
         }
         killed();
@@ -177,7 +175,7 @@ async function main(): Promise<void> {
       void (async (): Promise<void> => {
         const logPath = msg.logId ? await resolveLogPath(msg.logId, logWatcher, logsDir) : null;
         const { command, args, selected } = openLogDirCommand(logPath, logsDir);
-        // Os file managers saem com código != 0 mesmo em sucesso.
+        // File managers (explorer.exe in particular) exit non-zero on success.
         execFile(command, args, { windowsHide: true }, () => {
           if (selected) reply(true, 'openLogDir.selected', 'Log file revealed in the file manager.');
           else reply(true, 'openLogDir.opened', 'Logs folder opened.');
@@ -197,7 +195,7 @@ function openLogDirCommand(
   logsDir: string,
 ): { command: string; args: string[]; selected: boolean } {
   if (process.platform === 'win32') {
-    // explorer.exe exige '/select,' colado ao caminho num argumento só.
+    // explorer.exe requires '/select,' glued to the path as a single argument.
     return logPath
       ? { command: 'explorer.exe', args: [`/select,${logPath}`], selected: true }
       : { command: 'explorer.exe', args: [logsDir], selected: false };
@@ -207,7 +205,7 @@ function openLogDirCommand(
       ? { command: 'open', args: ['-R', logPath], selected: true }
       : { command: 'open', args: [logsDir], selected: false };
   }
-  // xdg-open não seleciona arquivos: só a pasta é aberta.
+  // xdg-open cannot select a file, only open the folder.
   return { command: 'xdg-open', args: [logsDir], selected: false };
 }
 
@@ -231,7 +229,7 @@ async function handleExport(
 ): Promise<void> {
   if (!LOG_ID_RE.test(logId)) {
     res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' })
-      .end('agmon: logId inválido.');
+      .end('agmon: invalid logId.');
     return;
   }
   const logPath = path.join(logsDir, `${logId}.log`);
@@ -240,7 +238,7 @@ async function handleExport(
   const hasMeta = await exists(metaPath);
   if (!hasLog && !hasMeta) {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' })
-      .end(`agmon: nenhum log ou meta encontrado para "${logId}".`);
+      .end(`agmon: no log or meta found for "${logId}".`);
     return;
   }
   const zip = new AdmZip();
@@ -296,7 +294,7 @@ async function readHistory(file: string): Promise<HistorySession[]> {
         sessions.push({ ...parsed, logId: typeof parsed.logId === 'string' ? parsed.logId : null });
       }
     } catch {
-      // Linha truncada por um shutdown no meio da escrita — ignora.
+      // Line truncated by a shutdown mid-write.
     }
   }
   return sessions;

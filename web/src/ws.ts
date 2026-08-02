@@ -2,7 +2,7 @@ import type { ClientMsg, ServerMsg } from './types';
 
 export interface WsHandle {
   close(): void;
-  /** Retorna false quando o socket não está aberto — o chamador dá o feedback. */
+  /** Returns false when the socket is not open; the caller reports it. */
   send(msg: ClientMsg): boolean;
 }
 

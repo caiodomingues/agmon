@@ -21,7 +21,7 @@ export function createPlatformPoller(platform: NodeJS.Platform = process.platfor
       return createDarwinPoller();
     default:
       throw new Error(
-        `agmon: plataforma "${platform}" não suportada (apenas win32, linux e darwin).`,
+        `agmon: unsupported platform "${platform}" (only win32, linux and darwin).`,
       );
   }
 }

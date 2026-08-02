@@ -1,7 +1,7 @@
 interface Props {
   label: string;
   values: number[];
-  /** Já formatado com unidade (ex.: '12.4%', '380 MB'). */
+  /** Pre-formatted with its unit (e.g. '12.4%', '380 MB'). */
   current: string;
   color: string;
 }
@@ -57,7 +57,7 @@ export function Sparkline({ label, values, current, color }: Props): JSX.Element
   );
 }
 
-/** null quando não há amostras suficientes para uma linha. */
+/** null when there are not enough samples to draw a line. */
 function points(values: number[]): string | null {
   if (values.length < 2) return null;
   const max = Math.max(...values, 0);

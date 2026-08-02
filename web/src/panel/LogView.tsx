@@ -5,7 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 
 interface Props {
-  /** null = processo sem wrapper (não há stream de log). */
+  /** null when the process has no wrapper, hence no log stream. */
   lines: string[] | null;
   harnessId: string;
   accentColor?: string;

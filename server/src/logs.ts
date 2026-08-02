@@ -17,7 +17,7 @@ interface TailState {
   /** Trailing partial line kept until its newline arrives. */
   carry: string;
   buffer: string[];
-  /** Timestamps (ms) das linhas recebidas, para a taxa por minuto. */
+  /** Receive timestamps (ms) of the lines, for the per-minute rate. */
   lineTimes: number[];
 }
 
@@ -64,7 +64,6 @@ export class LogWatcher {
     return rates;
   }
 
-  /** Last N lines per stream, for replay to newly connected clients. */
   getTails(): { logId: string; harness: string; lines: string[] }[] {
     return [...this.tails.values()].map((t) => ({
       logId: t.binding.logId,
@@ -80,7 +79,7 @@ export class LogWatcher {
       await this.discoverMetaFiles();
       await Promise.all([...this.tails.values()].map((t) => this.tail(t)));
     } catch {
-      // logs dir may not exist until the first wrapper run — that's fine.
+      // The logs dir may not exist until the first wrapper run.
     } finally {
       this.scanning = false;
     }
@@ -156,7 +155,7 @@ export class LogWatcher {
   }
 }
 
-// TUIs emit heavy escape sequences when stdout is a pipe; keep the text readable.
+// TUIs emit heavy escape sequences when stdout is a pipe.
 // eslint-disable-next-line no-control-regex
 const ANSI_RE = /\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*(\x07|\x1b\\)|\x1b[()][A-Z0-9]/g;
 

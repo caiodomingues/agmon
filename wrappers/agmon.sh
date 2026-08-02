@@ -1,25 +1,24 @@
 #!/usr/bin/env bash
-# agmon — inicia um harness de código capturando stdout/stderr em logs/<logId>.log
-# do agmon, mantendo o output visível no console via tee.
+# agmon — runs a coding harness, capturing stdout/stderr into
+# logs/<logId>.log while keeping the output visible on the console.
 #
-# uso: agmon.sh <harness> [args...]
-#   agmon.sh claude -p "explique este repo"
+# usage: agmon.sh <harness> [args...]
+#   agmon.sh claude -p "explain this repo"
 #   agmon.sh opencode run "fix the tests"
 #
-# O meta file grava o PID DESTE shell (wrapperPid); o backend associa o log a
-# qualquer processo harness que seja este PID ou descendente dele — por isso
-# funciona mesmo quando o harness real é um node filho.
+# The meta file records the PID of THIS shell (wrapperPid); the backend binds
+# the log to any harness process that is this PID or one of its descendants,
+# so it also works when the real harness is a child node process.
 #
-# Requer bash (usa PIPESTATUS para preservar o exit code do harness através do
-# pipe do tee); em zsh, rode via `bash agmon.sh`.
+# Requires bash (PIPESTATUS preserves the harness exit code through the tee
+# pipe); under zsh, run it as `bash agmon.sh`.
 #
-# Limitação: com stdout em pipe, harnesses detectam "não-TTY" e caem para modo
-# plain/print. Ideal para execuções tipo `claude -p`; TUIs interativas completas
-# podem renderizar de forma degradada.
+# With stdout on a pipe, harnesses detect "not a TTY" and fall back to plain
+# output; full interactive TUIs may render degraded.
 set -u
 
 if [ "$#" -lt 1 ]; then
-  echo 'uso: agmon <harness> [args...]' >&2
+  echo 'usage: agmon <harness> [args...]' >&2
   exit 64
 fi
 
@@ -32,7 +31,7 @@ logs_dir="$agmon_root/logs"
 mkdir -p "$logs_dir"
 
 if ! command -v "$harness" >/dev/null 2>&1; then
-  echo "agmon: comando '$harness' não encontrado no PATH." >&2
+  echo "agmon: command '$harness' not found in PATH." >&2
   exit 127
 fi
 
@@ -53,10 +52,10 @@ printf '{"harness":"%s","wrapperPid":%s,"log":"%s","startedAt":"%s","cwd":"%s"}'
   "$(json_escape "$PWD")" \
   > "$meta_file"
 
-echo "[agmon] $harness iniciado com log em $log_file"
+echo "[agmon] $harness started, logging to $log_file"
 
 "$harness" "$@" 2>&1 | tee -a "$log_file"
 status="${PIPESTATUS[0]}"
 
-printf '[agmon] processo encerrado em %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$log_file"
+printf '[agmon] process ended at %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$log_file"
 exit "$status"

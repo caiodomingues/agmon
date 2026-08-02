@@ -30,7 +30,7 @@ import { LogView } from './LogView';
 interface Props {
   proc: ProcessNode;
   harness: HarnessDef | undefined;
-  /** null = processo sem wrapper (não há stream de log). */
+  /** null when the process has no wrapper, hence no log stream. */
   logLines: string[] | null;
   onClose: () => void;
   onKill: (pid: number) => void;
@@ -54,7 +54,6 @@ export function SidePanel({
   const { t, has } = useI18n();
   const [, forceTick] = useState(0);
 
-  // Re-render a cada segundo para o uptime andar.
   useEffect(() => {
     const t = setInterval(() => forceTick((n) => n + 1), 1000);
     return () => clearInterval(t);
@@ -70,8 +69,8 @@ export function SidePanel({
   };
 
   const sameNode = compareProc != null && compareProc.key === proc.key;
-  // Só o harness do nó selecionado chega por prop; cores/labels do fixado só são
-  // conhecidas quando ambos são do mesmo harness.
+  // Only the selected node's harness arrives as a prop, so the pinned node's
+  // color/label are only known when both share the same harness.
   const sameHarness = compareProc != null && compareProc.harnessId === proc.harnessId;
   const compareColor = sameHarness ? harness?.color : undefined;
   const compareLabel = sameHarness ? (harness?.label ?? proc.harnessId) : (compareProc?.harnessId ?? '');

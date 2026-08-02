@@ -15,9 +15,8 @@ export interface ProcStat {
 }
 
 /**
- * Fields are 1-based as in proc(5). comm (field 2) is wrapped in parentheses
- * and may itself contain spaces and parentheses, so everything up to the LAST
- * ')' is peeled off before splitting the remainder on whitespace.
+ * comm (field 2) is wrapped in parentheses and may itself contain spaces and
+ * parentheses, so the split happens at the LAST ')'.
  */
 export function parseProcStat(text: string): ProcStat | null {
   const open = text.indexOf('(');
@@ -87,7 +86,7 @@ export function createLinuxPoller(): PlatformPoller {
             const pages = parseStatmResidentPages(await fs.readFile(`/proc/${entry}/statm`, 'utf8'));
             if (pages !== null) mem = pages * pageSize;
           } catch {
-            // statm unreadable for this pid — mem stays null.
+            /* mem stays null */
           }
           let cmd: string | null = null;
           try {
@@ -125,7 +124,7 @@ async function readInit(): Promise<{ clkTck: number; pageSize: number; btime: nu
   try {
     btime = parseBtime(await fs.readFile('/proc/stat', 'utf8'));
   } catch {
-    // Without btime the start time cannot be derived; created stays null.
+    // Without btime the start time cannot be derived.
   }
   return { clkTck, pageSize, btime };
 }

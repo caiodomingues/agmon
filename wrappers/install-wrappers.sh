@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Adiciona as funções `agmon`, `claude-mon`, `codex-mon`, `opencode-mon` e
-# `kimi-mon` aos seus rc files de shell (opt-in, idempotente).
+# Adds `agmon`, `claude-mon`, `codex-mon`, `opencode-mon` and `kimi-mon`
+# functions to your shell rc files (opt-in, idempotent).
 set -u
 
 begin_marker='# >>> agmon wrappers >>>'
@@ -19,8 +19,8 @@ opencode-mon() { agmon opencode \"\$@\"; }
 kimi-mon() { agmon kimi \"\$@\"; }
 $end_marker"
 
-# macOS novo usa zsh sem ~/.zshrc: o rc do shell de login precisa ser criado,
-# senao a instalacao vai para um rc que ninguem le.
+# Recent macOS uses zsh with no ~/.zshrc: the login shell's rc has to be
+# created, otherwise the install lands in an rc nobody reads.
 case "${SHELL:-}" in
   */zsh) login_rc="$HOME/.zshrc" ;;
   *) login_rc="$HOME/.bashrc" ;;
@@ -46,11 +46,11 @@ printf '%s\n' "$rc_files" | while IFS= read -r rc; do
     ' "$rc" > "$tmp"
     mv "$tmp" "$rc"
     printf '%s\n' "$block" >> "$rc"
-    echo "agmon: wrappers atualizados em $rc"
+    echo "agmon: wrappers updated in $rc"
   else
     printf '\n%s\n' "$block" >> "$rc"
-    echo "agmon: wrappers instalados em $rc"
+    echo "agmon: wrappers installed in $rc"
   fi
 done
 
-echo 'Abra um novo terminal (ou recarregue seu rc) e use: agmon, claude-mon, codex-mon, opencode-mon, kimi-mon'
+echo 'Open a new terminal (or reload your rc) and use: agmon, claude-mon, codex-mon, opencode-mon, kimi-mon'
