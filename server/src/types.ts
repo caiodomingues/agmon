@@ -28,6 +28,24 @@ export interface RawProcess {
   cpu: number | null;
 }
 
+/** A live non-harness descendant of a tracked harness node. */
+export interface ChildProc {
+  pid: number;
+  name: string;
+  cmd: string;
+}
+
+/** A finished session, persisted in data/history.jsonl. */
+export interface HistorySession {
+  key: string;
+  pid: number;
+  harnessId: string;
+  cmd: string;
+  startedAt: string;
+  endedAt: string;
+  cwd: string | null;
+}
+
 /** A tracked harness process as sent to the frontend. */
 export interface ProcessNode {
   /** Stable key across polls: `${pid}:${created}` (PIDs are reused by Windows). */
@@ -45,6 +63,13 @@ export interface ProcessNode {
   parentKey: string | null;
   /** Log stream id when the process was started via an agmon wrapper. */
   logId: string | null;
+  /** Working dir recorded by the wrapper; null when started without one. */
+  cwd: string | null;
+  children: ChildProc[];
+  /** Up to 90 cpuPercent samples, oldest first (missing sample = 0). */
+  cpuHistory: number[];
+  /** Up to 90 memMB samples, oldest first (missing sample = 0). */
+  memHistory: number[];
 }
 
 export interface SnapshotMsg {
@@ -73,4 +98,23 @@ export interface LogTailMsg {
   lines: string[];
 }
 
-export type ServerMsg = SnapshotMsg | HelloMsg | LogLinesMsg | LogTailMsg;
+/** Finished sessions of the last 24h, sent once per connection. */
+export interface HistoryMsg {
+  type: 'history';
+  sessions: HistorySession[];
+}
+
+/** Result of a client action, sent only to the socket that asked. */
+export interface AckMsg {
+  type: 'ack';
+  action: 'kill' | 'openLogDir';
+  ok: boolean;
+  message: string;
+}
+
+export type ServerMsg = SnapshotMsg | HelloMsg | LogLinesMsg | LogTailMsg | HistoryMsg | AckMsg;
+
+export type ClientMsg =
+  | { type: 'kill'; pid: number }
+  /** logId presente e válido → Explorer abre selecionando o arquivo de log. */
+  | { type: 'openLogDir'; logId?: string };

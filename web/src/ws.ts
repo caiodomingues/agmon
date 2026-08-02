@@ -1,6 +1,15 @@
-import type { ServerMsg } from './types';
+import type { ClientMsg, ServerMsg } from './types';
 
-export function connectWs(onMessage: (msg: ServerMsg) => void, onStatus: (up: boolean) => void): () => void {
+export interface WsHandle {
+  close(): void;
+  /** Retorna false quando o socket não está aberto — o chamador dá o feedback. */
+  send(msg: ClientMsg): boolean;
+}
+
+export function connectWs(
+  onMessage: (msg: ServerMsg) => void,
+  onStatus: (up: boolean) => void,
+): WsHandle {
   let ws: WebSocket | null = null;
   let closed = false;
   let retryTimer: number | undefined;
@@ -23,9 +32,17 @@ export function connectWs(onMessage: (msg: ServerMsg) => void, onStatus: (up: bo
   };
 
   connect();
-  return () => {
-    closed = true;
-    window.clearTimeout(retryTimer);
-    ws?.close();
+
+  return {
+    close: () => {
+      closed = true;
+      window.clearTimeout(retryTimer);
+      ws?.close();
+    },
+    send: (msg: ClientMsg) => {
+      if (ws?.readyState !== WebSocket.OPEN) return false;
+      ws.send(JSON.stringify(msg));
+      return true;
+    },
   };
 }

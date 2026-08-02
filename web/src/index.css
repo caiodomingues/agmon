@@ -93,3 +93,12 @@
 .react-flow__attribution {
   display: none;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .hnode-new {
+    animation: none;
+  }
+  .react-flow__edge-path {
+    animation: none !important;
+  }
+}

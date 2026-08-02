@@ -8,7 +8,7 @@ import { HarnessNode, type HarnessNodeData } from './HarnessNode';
 
 const NODE_TYPES = { harness: HarnessNode };
 const NODE_W = 230;
-const NODE_H = 64;
+const NODE_H = 78;
 const NEW_MS = 3000;
 
 interface Props {

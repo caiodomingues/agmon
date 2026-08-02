@@ -1,4 +1,4 @@
-import type { AgmonConfig, ProcessNode } from './types.js';
+import type { AgmonConfig, ChildProc, ProcessNode } from './types.js';
 import type { PolledProcess } from './poller.js';
 
 export interface LogBinding {
@@ -6,11 +6,22 @@ export interface LogBinding {
   /** PID of the wrapper shell that started the harness. */
   wrapperPid: number;
   harness: string;
+  cwd: string | null;
+}
+
+export interface TreeUpdate {
+  nodes: ProcessNode[];
+  /** Nodes that got their endedAt stamped during this very poll. */
+  justEnded: ProcessNode[];
 }
 
 interface TrackedNode extends ProcessNode {
   lastSeen: number;
 }
+
+const MAX_CHILDREN = 15;
+const CHILD_CMD_MAX = 120;
+const HISTORY_SIZE = 90;
 
 // Shells apenas invocam harnesses, nunca SÃO um harness — sem isso, o
 // powershell que roda o wrapper (cmdline contém "agmon.ps1 opencode ...")
@@ -28,6 +39,7 @@ const SHELL_NAMES = new Set([
 
 export class ProcessTree {
   private nodes = new Map<string, TrackedNode>();
+  private histories = new Map<string, { cpu: number[]; mem: number[] }>();
   private harnessRegexes: { id: string; regexes: RegExp[] }[];
   private ignoreRegexes: RegExp[];
 
@@ -40,10 +52,16 @@ export class ProcessTree {
   }
 
   /** Ingest a full poll and return the current set of nodes to display. */
-  update(procs: PolledProcess[], bindings: LogBinding[]): ProcessNode[] {
+  update(procs: PolledProcess[], bindings: LogBinding[]): TreeUpdate {
     const now = Date.now();
     const byPid = new Map<number, PolledProcess>();
+    const byPpid = new Map<number, PolledProcess[]>();
     for (const p of procs) byPid.set(p.pid, p);
+    for (const p of procs) {
+      const siblings = byPpid.get(p.ppid);
+      if (siblings) siblings.push(p);
+      else byPpid.set(p.ppid, [p]);
+    }
 
     const aliveKeys = new Set<string>();
     for (const p of procs) {
@@ -54,6 +72,9 @@ export class ProcessTree {
 
       const parent = this.nearestHarnessAncestor(p, byPid);
       const existing = this.nodes.get(key);
+      const memMB = p.mem != null ? Math.round(p.mem / 1024 / 1024) : null;
+      const logId = existing?.logId ?? this.matchLog(p, byPid, bindings);
+      const history = this.pushHistory(key, p.cpuPercent, memMB);
       const node: TrackedNode = {
         key,
         pid: p.pid,
@@ -64,18 +85,24 @@ export class ProcessTree {
         startedAt: p.created,
         endedAt: null,
         cpuPercent: p.cpuPercent,
-        memMB: p.mem != null ? Math.round(p.mem / 1024 / 1024) : null,
+        memMB,
         parentKey: parent ? `${parent.pid}:${parent.created ?? 'unknown'}` : null,
-        logId: existing?.logId ?? this.matchLog(p, byPid, bindings),
+        logId,
+        cwd: existing?.cwd ?? (logId ? bindings.find((b) => b.logId === logId)?.cwd ?? null : null),
+        children: this.collectChildren(p, byPpid),
+        cpuHistory: history.cpu,
+        memHistory: history.mem,
         lastSeen: now,
       };
       this.nodes.set(key, node);
     }
 
+    const justEnded: ProcessNode[] = [];
     for (const node of this.nodes.values()) {
       if (!aliveKeys.has(node.key) && node.endedAt === null) {
         node.endedAt = new Date(now).toISOString();
         node.cpuPercent = null;
+        justEnded.push(toPublic(node));
       }
       // A dead parent stays valid (it is still tracked); only prune the edge
       // once the parent node itself has been purged.
@@ -87,10 +114,57 @@ export class ProcessTree {
     for (const [key, node] of this.nodes) {
       if (node.endedAt && now - Date.parse(node.endedAt) > this.config.retainEndedMs) {
         this.nodes.delete(key);
+        this.histories.delete(key);
       }
     }
 
-    return [...this.nodes.values()].map(({ lastSeen: _ignored, ...rest }) => rest);
+    return { nodes: [...this.nodes.values()].map(toPublic), justEnded };
+  }
+
+  private pushHistory(
+    key: string,
+    cpuPercent: number | null,
+    memMB: number | null,
+  ): { cpu: number[]; mem: number[] } {
+    let entry = this.histories.get(key);
+    if (!entry) {
+      entry = { cpu: [], mem: [] };
+      this.histories.set(key, entry);
+    }
+    entry.cpu.push(cpuPercent ?? 0);
+    entry.mem.push(memMB ?? 0);
+    if (entry.cpu.length > HISTORY_SIZE) entry.cpu.splice(0, entry.cpu.length - HISTORY_SIZE);
+    if (entry.mem.length > HISTORY_SIZE) entry.mem.splice(0, entry.mem.length - HISTORY_SIZE);
+    return { cpu: [...entry.cpu], mem: [...entry.mem] };
+  }
+
+  /**
+   * Live non-harness descendants: the walk stops at any harness process, which
+   * owns its own node (and therefore its own subtree) in the graph.
+   */
+  private collectChildren(
+    root: PolledProcess,
+    byPpid: Map<number, PolledProcess[]>,
+  ): ChildProc[] {
+    const out: ChildProc[] = [];
+    const visited = new Set<number>([root.pid]);
+    const queue = [root.pid];
+    while (queue.length > 0 && out.length < MAX_CHILDREN) {
+      const pid = queue.shift() as number;
+      for (const child of byPpid.get(pid) ?? []) {
+        if (visited.has(child.pid)) continue;
+        visited.add(child.pid);
+        if (this.matchHarness(child)) continue;
+        out.push({
+          pid: child.pid,
+          name: child.name,
+          cmd: truncate(child.cmd ?? child.name, CHILD_CMD_MAX),
+        });
+        if (out.length >= MAX_CHILDREN) break;
+        queue.push(child.pid);
+      }
+    }
+    return out;
   }
 
   private matchHarness(p: PolledProcess): string | null {
@@ -151,4 +225,12 @@ export class ProcessTree {
     }
     return null;
   }
+}
+
+function toPublic({ lastSeen: _ignored, ...rest }: TrackedNode): ProcessNode {
+  return rest;
+}
+
+function truncate(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }

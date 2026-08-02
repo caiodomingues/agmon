@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,9 +7,17 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { ProcessPoller } from './poller.js';
 import { ProcessTree } from './tree.js';
 import { LogWatcher } from './logs.js';
-import type { AgmonConfig, ServerMsg } from './types.js';
+import type {
+  AgmonConfig,
+  ClientMsg,
+  HistorySession,
+  ProcessNode,
+  ServerMsg,
+} from './types.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const HISTORY_WINDOW_MS = 24 * 60 * 60 * 1000;
+const HISTORY_MAX = 500;
 
 async function main(): Promise<void> {
   const config = JSON.parse(
@@ -18,8 +27,14 @@ async function main(): Promise<void> {
   const logsDir = path.resolve(ROOT, config.logsDir);
   await fs.mkdir(logsDir, { recursive: true });
 
+  const dataDir = path.join(ROOT, 'data');
+  const historyFile = path.join(dataDir, 'history.jsonl');
+  await fs.mkdir(dataDir, { recursive: true });
+  const history = await readHistory(historyFile);
+
   const tree = new ProcessTree(config);
   const clients = new Set<WebSocket>();
+  let liveNodes: ProcessNode[] = [];
 
   const broadcast = (msg: ServerMsg): void => {
     const data = JSON.stringify(msg);
@@ -34,8 +49,16 @@ async function main(): Promise<void> {
   logWatcher.start();
 
   const poller = new ProcessPoller(config.pollIntervalMs, (procs) => {
-    const processes = tree.update(procs, logWatcher.getBindings());
-    broadcast({ type: 'snapshot', now: new Date().toISOString(), processes });
+    const { nodes, justEnded } = tree.update(procs, logWatcher.getBindings());
+    liveNodes = nodes;
+    if (justEnded.length > 0) {
+      const sessions = justEnded.map(toSession);
+      history.push(...sessions);
+      void fs
+        .appendFile(historyFile, sessions.map((s) => `${JSON.stringify(s)}\n`).join(''), 'utf8')
+        .catch((err: Error) => console.error('[agmon] histórico não gravado:', err.message));
+    }
+    broadcast({ type: 'snapshot', now: new Date().toISOString(), processes: nodes });
   });
   poller.start();
 
@@ -70,12 +93,99 @@ async function main(): Promise<void> {
     for (const tail of logWatcher.getTails()) {
       ws.send(JSON.stringify({ type: 'logtail', ...tail } satisfies ServerMsg));
     }
+    ws.send(JSON.stringify({ type: 'history', sessions: recentHistory(history) } satisfies ServerMsg));
+
+    ws.on('message', (raw) => {
+      const msg = parseClientMsg(raw.toString());
+      if (!msg) return;
+      const reply = (ok: boolean, message: string): void => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'ack', action: msg.type, ok, message } satisfies ServerMsg));
+        }
+      };
+      if (msg.type === 'kill') {
+        const target = liveNodes.find((n) => n.pid === msg.pid && n.endedAt === null);
+        if (!target) {
+          reply(false, `PID ${msg.pid} não corresponde a nenhum processo rastreado e vivo.`);
+          return;
+        }
+        execFile('taskkill', ['/PID', String(msg.pid), '/T', '/F'], { windowsHide: true }, (err) => {
+          if (err) reply(false, `Falha ao encerrar o PID ${msg.pid}: ${err.message}`);
+          else reply(true, `Processo ${target.harnessId} (PID ${msg.pid}) encerrado.`);
+        });
+        return;
+      }
+      const logPath = msg.logId ? logWatcher.getLogPath(msg.logId) : null;
+      // explorer.exe sai com código 1 mesmo em sucesso; /select, deve ir
+      // colado ao caminho num argumento só.
+      const args = logPath ? [`/select,${logPath}`] : [logsDir];
+      execFile('explorer.exe', args, { windowsHide: true }, () => {
+        reply(true, logPath ? 'Log selecionado no Explorer.' : 'Pasta de logs aberta no Explorer.');
+      });
+    });
   });
 
   httpServer.listen(config.serverPort, () => {
     console.log(`[agmon] backend em http://localhost:${config.serverPort} (ws em /ws)`);
     console.log(`[agmon] logs de wrappers em ${logsDir}`);
   });
+}
+
+function toSession(node: ProcessNode): HistorySession {
+  return {
+    key: node.key,
+    pid: node.pid,
+    harnessId: node.harnessId,
+    cmd: node.cmd,
+    startedAt: node.startedAt ?? node.endedAt ?? new Date().toISOString(),
+    endedAt: node.endedAt ?? new Date().toISOString(),
+    cwd: node.cwd,
+  };
+}
+
+async function readHistory(file: string): Promise<HistorySession[]> {
+  let text: string;
+  try {
+    text = await fs.readFile(file, 'utf8');
+  } catch {
+    return [];
+  }
+  const sessions: HistorySession[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      const parsed = JSON.parse(line) as HistorySession;
+      if (typeof parsed.key === 'string' && typeof parsed.endedAt === 'string') {
+        sessions.push(parsed);
+      }
+    } catch {
+      // Linha truncada por um shutdown no meio da escrita — ignora.
+    }
+  }
+  return sessions;
+}
+
+function recentHistory(sessions: HistorySession[]): HistorySession[] {
+  const cutoff = Date.now() - HISTORY_WINDOW_MS;
+  return sessions
+    .filter((s) => {
+      const at = Date.parse(s.endedAt);
+      return Number.isFinite(at) && at >= cutoff;
+    })
+    .slice(-HISTORY_MAX);
+}
+
+function parseClientMsg(text: string): ClientMsg | null {
+  try {
+    const msg = JSON.parse(text) as ClientMsg;
+    if (msg && msg.type === 'kill' && typeof msg.pid === 'number') return msg;
+    if (msg && msg.type === 'openLogDir') {
+      return { type: 'openLogDir', logId: typeof msg.logId === 'string' ? msg.logId : undefined };
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 function contentType(filePath: string): string {

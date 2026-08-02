@@ -11,8 +11,22 @@ export interface HarnessNodeData {
   isNew: boolean;
 }
 
+const SPARK_W = 56;
+const SPARK_H = 14;
+const SPARK_POINTS = 30;
+
+function sparkPoints(history: number[]): string {
+  const pts = history.slice(-SPARK_POINTS);
+  if (pts.length === 1) pts.unshift(pts[0]!);
+  const max = Math.max(...pts, 1);
+  const stepX = SPARK_W / (pts.length - 1);
+  return pts.map((v, i) => `${(i * stepX).toFixed(1)},${(SPARK_H - (v / max) * SPARK_H).toFixed(1)}`).join(' ');
+}
+
 export const HarnessNode = memo(function HarnessNode({ data }: NodeProps<HarnessNodeData>): JSX.Element {
   const { proc, harness, selected, isNew } = data;
+  const showSpark = !proc.endedAt && proc.cpuHistory.length > 0;
+  const cwdName = proc.cwd ? (proc.cwd.split(/[\\/]/).filter(Boolean).pop() ?? proc.cwd) : null;
 
   return (
     <div
@@ -36,12 +50,28 @@ export const HarnessNode = memo(function HarnessNode({ data }: NodeProps<Harness
           title={proc.logId ? 'logs disponíveis (wrapper)' : 'sem logs — iniciado fora do wrapper'}
         />
       </div>
-      <div className="mt-1 flex flex-wrap gap-x-2 text-[11px] text-muted-foreground">
+      <div className="mt-1 flex flex-wrap gap-x-2 text-[11px] text-muted-foreground tabular-nums">
         <span>PID {proc.pid}</span>
         {proc.cpuPercent != null && <span>{proc.cpuPercent.toFixed(1)}% CPU</span>}
         {proc.memMB != null && <span>{proc.memMB} MB</span>}
         {proc.endedAt && <span>finalizado</span>}
+        {showSpark && (
+          <svg width={SPARK_W} height={SPARK_H} viewBox={`0 0 ${SPARK_W} ${SPARK_H}`} className="ml-auto self-center">
+            <polyline
+              points={sparkPoints(proc.cpuHistory)}
+              fill="none"
+              stroke={harness?.color ?? '#888'}
+              strokeWidth={1}
+              strokeLinejoin="round"
+            />
+          </svg>
+        )}
       </div>
+      {cwdName && (
+        <div className="mt-0.5 truncate text-[10px] text-muted-foreground" title={proc.cwd ?? undefined}>
+          {cwdName}
+        </div>
+      )}
       <Handle type="source" position={Position.Bottom} className="opacity-0" />
     </div>
   );

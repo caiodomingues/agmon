@@ -49,6 +49,7 @@ $meta = @{
     wrapperPid = $PID
     log        = "$logId.log"
     startedAt  = (Get-Date).ToUniversalTime().ToString('o')
+    cwd        = (Get-Location).Path
 } | ConvertTo-Json -Compress
 [System.IO.File]::WriteAllText($metaFile, $meta)
 

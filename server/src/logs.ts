@@ -7,6 +7,7 @@ interface MetaFile {
   wrapperPid: number;
   log: string;
   startedAt: string;
+  cwd?: string;
 }
 
 interface TailState {
@@ -41,6 +42,10 @@ export class LogWatcher {
 
   getBindings(): LogBinding[] {
     return [...this.tails.values()].map((t) => t.binding);
+  }
+
+  getLogPath(logId: string): string | null {
+    return this.tails.get(logId)?.logPath ?? null;
   }
 
   /** Last N lines per stream, for replay to newly connected clients. */
@@ -81,7 +86,12 @@ export class LogWatcher {
         const meta = JSON.parse(await fs.readFile(metaPath, 'utf8')) as MetaFile;
         if (typeof meta.wrapperPid !== 'number' || !meta.log) continue;
         this.tails.set(logId, {
-          binding: { logId, wrapperPid: meta.wrapperPid, harness: meta.harness },
+          binding: {
+            logId,
+            wrapperPid: meta.wrapperPid,
+            harness: meta.harness,
+            cwd: typeof meta.cwd === 'string' ? meta.cwd : null,
+          },
           logPath: path.isAbsolute(meta.log) ? meta.log : path.join(this.logsDir, meta.log),
           offset: 0,
           carry: '',
