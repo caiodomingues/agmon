@@ -54,17 +54,26 @@ $meta = @{
 
 Write-Host "[agmon] $Harness iniciado com log em $logFile" -ForegroundColor DarkGray
 
+# Harnesses modernos emitem UTF-8; sem isto o PS decodifica como codepage OEM
+# e acentos viram '?' no log e no console.
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
+
 # Em PS5.1, `2>&1` num exe nativo embrulha cada linha de stderr em ErrorRecord;
 # com EAP=Stop isso mata o wrapper na primeira linha. Continue + "$_" achata
-# tudo para texto puro antes do Tee.
+# tudo para texto puro. Tee-Object gravaria UTF-16 no PS5.1, por isso o
+# StreamWriter UTF-8 explícito.
 $ErrorActionPreference = 'Continue'
+$writer = [System.IO.StreamWriter]::new($logFile, $true, [System.Text.UTF8Encoding]::new($false))
+$writer.AutoFlush = $true
 try {
     if ($HarnessArgs) {
-        & $Harness @HarnessArgs 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath $logFile
+        & $Harness @HarnessArgs 2>&1 | ForEach-Object { $line = "$_"; $writer.WriteLine($line); $line }
     } else {
-        & $Harness 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath $logFile
+        & $Harness 2>&1 | ForEach-Object { $line = "$_"; $writer.WriteLine($line); $line }
     }
     exit $LASTEXITCODE
 } finally {
-    Add-Content -Path $logFile -Value "[agmon] processo encerrado em $((Get-Date).ToString('o'))"
+    $writer.WriteLine("[agmon] processo encerrado em $((Get-Date).ToString('o'))")
+    $writer.Close()
 }

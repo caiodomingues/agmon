@@ -5,6 +5,9 @@ import type { RawProcess } from './types.js';
 // Access-denied rows must still come back with pid/ppid so the tree stays
 // intact — hence the per-field null fallbacks instead of dropping the row.
 const PS_SCRIPT = `
+# Sem isto o stdout sai no codepage OEM (cp850) e acentos de cmdlines viram '?'
+# quando o Node decodifica como UTF-8.
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'SilentlyContinue'
 Get-CimInstance Win32_Process | ForEach-Object {
   [pscustomobject]@{

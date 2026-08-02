@@ -2,6 +2,7 @@ import { memo, type CSSProperties } from 'react';
 import { Handle, Position } from 'reactflow';
 import type { NodeProps } from 'reactflow';
 import type { HarnessDef, ProcessNode } from '../types';
+import { cn } from '@/lib/utils';
 
 export interface HarnessNodeData {
   proc: ProcessNode;
@@ -12,30 +13,36 @@ export interface HarnessNodeData {
 
 export const HarnessNode = memo(function HarnessNode({ data }: NodeProps<HarnessNodeData>): JSX.Element {
   const { proc, harness, selected, isNew } = data;
-  const classes = [
-    'hnode',
-    selected ? 'selected' : '',
-    proc.endedAt ? 'ended' : '',
-    isNew ? 'new' : '',
-  ].join(' ');
 
   return (
-    <div className={classes} style={{ '--harness-color': harness?.color ?? '#888' } as CSSProperties}>
-      <Handle type="target" position={Position.Top} style={{ opacity: 0 }} />
-      <div className="hnode-title">
+    <div
+      className={cn(
+        'min-w-[190px] max-w-[260px] cursor-pointer rounded-lg border bg-card px-2.5 py-2 transition-opacity duration-300',
+        'border-l-4',
+        selected && 'ring-2 ring-[var(--harness-color)]',
+        proc.endedAt && 'opacity-35',
+        isNew && 'hnode-new',
+      )}
+      style={{
+        '--harness-color': harness?.color ?? '#888',
+        borderLeftColor: harness?.color ?? '#888',
+      } as CSSProperties}
+    >
+      <Handle type="target" position={Position.Top} className="opacity-0" />
+      <div className="flex items-center gap-1.5 text-[13px] font-semibold" style={{ color: harness?.color }}>
         {harness?.label ?? proc.harnessId}
         <span
-          className={`log-dot ${proc.logId ? '' : 'off'}`}
+          className={cn('ml-auto size-[7px] rounded-full', proc.logId ? 'bg-emerald-500' : 'bg-muted-foreground/40')}
           title={proc.logId ? 'logs disponíveis (wrapper)' : 'sem logs — iniciado fora do wrapper'}
         />
       </div>
-      <div className="hnode-meta">
+      <div className="mt-1 flex flex-wrap gap-x-2 text-[11px] text-muted-foreground">
         <span>PID {proc.pid}</span>
         {proc.cpuPercent != null && <span>{proc.cpuPercent.toFixed(1)}% CPU</span>}
         {proc.memMB != null && <span>{proc.memMB} MB</span>}
         {proc.endedAt && <span>finalizado</span>}
       </div>
-      <Handle type="source" position={Position.Bottom} style={{ opacity: 0 }} />
+      <Handle type="source" position={Position.Bottom} className="opacity-0" />
     </div>
   );
 });

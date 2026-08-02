@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { XIcon, SearchIcon } from 'lucide-react';
 import type { HarnessDef, ProcessNode } from '../types';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
 
 interface Props {
   proc: ProcessNode;
@@ -15,7 +19,7 @@ export function SidePanel({ proc, harness, logLines, onClose }: Props): JSX.Elem
   const logRef = useRef<HTMLDivElement>(null);
   const [, forceTick] = useState(0);
 
-  // Re-render every second so the uptime counter ticks.
+  // Re-render a cada segundo para o uptime andar.
   useEffect(() => {
     const t = setInterval(() => forceTick((n) => n + 1), 1000);
     return () => clearInterval(t);
@@ -42,13 +46,17 @@ export function SidePanel({ proc, harness, logLines, onClose }: Props): JSX.Elem
   }, [logLines, search]);
 
   return (
-    <aside className="side-panel">
-      <div className="panel-header">
-        <button className="panel-close" onClick={onClose} title="fechar">✕</button>
-        <h2 style={{ color: harness?.color }}>
-          {harness?.label ?? proc.harnessId} · PID {proc.pid}
-        </h2>
-        <div className="stats">
+    <aside className="flex h-full flex-col overflow-hidden border-l bg-card/50">
+      <div className="border-b p-3">
+        <div className="flex items-start justify-between gap-2">
+          <h2 className="text-sm font-semibold" style={{ color: harness?.color }}>
+            {harness?.label ?? proc.harnessId} · PID {proc.pid}
+          </h2>
+          <Button variant="ghost" size="icon" className="size-6" onClick={onClose}>
+            <XIcon />
+          </Button>
+        </div>
+        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
           <span>{proc.endedAt ? `finalizado ${fmtTime(proc.endedAt)}` : `uptime ${uptime(proc.startedAt)}`}</span>
           <span>CPU {proc.cpuPercent != null ? `${proc.cpuPercent.toFixed(1)}%` : '—'}</span>
           <span>RAM {proc.memMB != null ? `${proc.memMB} MB` : '—'}</span>
@@ -56,36 +64,45 @@ export function SidePanel({ proc, harness, logLines, onClose }: Props): JSX.Elem
         </div>
       </div>
 
-      <div className="cmdline">{proc.cmd}</div>
+      <div className="mx-3 mt-3 max-h-24 shrink-0 overflow-auto rounded-md border bg-background p-2 font-mono text-[11px] leading-relaxed break-all whitespace-pre-wrap text-muted-foreground">
+        {proc.cmd}
+      </div>
 
       {filtered === null ? (
-        <div className="no-logs">
+        <div className="m-3 rounded-md border border-dashed p-3 text-xs leading-relaxed text-muted-foreground">
           Sem logs para este processo — ele foi iniciado fora do wrapper.
           <br />
-          Para capturar logs, inicie com <code>{proc.harnessId}-mon</code> (ou <code>agmon {proc.harnessId} …</code>).
+          Para capturar logs, inicie com{' '}
+          <code className="rounded bg-muted px-1">{proc.harnessId}-mon</code> (ou{' '}
+          <code className="rounded bg-muted px-1">agmon {proc.harnessId} …</code>).
         </div>
       ) : (
         <>
-          <div className="log-tools">
-            <input
-              type="text"
-              placeholder="buscar nos logs…"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-            <label>
-              <input
-                type="checkbox"
-                checked={autoScroll}
-                onChange={(e) => setAutoScroll(e.target.checked)}
+          <div className="flex items-center gap-3 px-3 pt-3 pb-2">
+            <div className="relative flex-1">
+              <SearchIcon className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                className="h-8 pl-8 text-xs"
+                placeholder="buscar nos logs…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
               />
+            </div>
+            <label className="flex items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground">
+              <Switch checked={autoScroll} onCheckedChange={setAutoScroll} />
               auto-scroll
             </label>
           </div>
-          <div className="log-view" ref={logRef} onScroll={onLogScroll}>
-            {filtered.length === 0 && <span style={{ color: '#6b7280' }}>(sem linhas ainda)</span>}
+          <div
+            className="mx-3 mb-3 flex-1 overflow-auto rounded-md border bg-background p-2 font-mono text-[11px] leading-normal break-all whitespace-pre-wrap"
+            ref={logRef}
+            onScroll={onLogScroll}
+          >
+            {filtered.length === 0 && (
+              <span className="text-muted-foreground">(sem linhas ainda)</span>
+            )}
             {filtered.map((line, i) => (
-              <div className="log-line" key={i}>{highlight(line, search)}</div>
+              <div key={i}>{highlight(line, search)}</div>
             ))}
           </div>
         </>
@@ -102,7 +119,7 @@ function highlight(line: string, search: string): JSX.Element | string {
   return (
     <>
       {line.slice(0, idx)}
-      <mark>{line.slice(idx, idx + q.length)}</mark>
+      <mark className="rounded-xs bg-amber-500 text-background">{line.slice(idx, idx + q.length)}</mark>
       {line.slice(idx + q.length)}
     </>
   );

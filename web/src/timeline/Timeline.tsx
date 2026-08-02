@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { HarnessDef, ProcessNode } from '../types';
 
 const ROW_H = 18;
@@ -13,6 +13,20 @@ interface Props {
 }
 
 export function Timeline({ processes, harnessById, selectedKey, onSelect }: Props): JSX.Element {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(900);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width;
+      if (w) setWidth(Math.max(LABEL_W + 200, Math.floor(w)));
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
   const now = Date.now();
   const rows = useMemo(
     () =>
@@ -23,7 +37,6 @@ export function Timeline({ processes, harnessById, selectedKey, onSelect }: Prop
   );
 
   const windowStart = now - WINDOW_MS;
-  const width = 900;
   const plotW = width - LABEL_W;
   const height = Math.max(rows.length * ROW_H + 20, 60);
 
@@ -31,12 +44,12 @@ export function Timeline({ processes, harnessById, selectedKey, onSelect }: Prop
     LABEL_W + Math.max(0, Math.min(1, (t - windowStart) / WINDOW_MS)) * plotW;
 
   return (
-    <footer className="timeline">
-      <svg width={width} height={height}>
+    <footer ref={containerRef} className="h-full overflow-x-hidden overflow-y-auto border-t bg-card/50 px-2.5 py-1.5">
+      <svg width={width - 20} height={height} className="block">
         {gridTicks(windowStart, now).map((t) => (
           <g key={t}>
-            <line x1={x(t)} y1={0} x2={x(t)} y2={height - 14} stroke="#23262d" />
-            <text className="tl-label" x={x(t) + 3} y={height - 3}>
+            <line x1={x(t)} y1={0} x2={x(t)} y2={height - 14} className="stroke-border" />
+            <text x={x(t) + 3} y={height - 3} className="fill-muted-foreground font-sans text-[10px]">
               {new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
             </text>
           </g>
@@ -48,9 +61,15 @@ export function Timeline({ processes, harnessById, selectedKey, onSelect }: Prop
           const color = harnessById.get(p.harnessId)?.color ?? '#888';
           const y = i * ROW_H + 4;
           return (
-            <g key={p.key} style={{ cursor: 'pointer' }} onClick={() => onSelect(p.key)}>
-              <rect className="tl-row-bg" x={0} y={y - 2} width={width} height={ROW_H - 2} fill="transparent" />
-              <text className="tl-label" x={4} y={y + 9}>
+            <g key={p.key} className="cursor-pointer" onClick={() => onSelect(p.key)}>
+              <rect
+                x={0}
+                y={y - 2}
+                width={width}
+                height={ROW_H - 2}
+                className="fill-transparent hover:fill-foreground/5"
+              />
+              <text x={4} y={y + 9} className="fill-muted-foreground font-sans text-[10px]">
                 {(harnessById.get(p.harnessId)?.label ?? p.harnessId).slice(0, 16)} · {p.pid}
               </text>
               <rect
@@ -61,7 +80,7 @@ export function Timeline({ processes, harnessById, selectedKey, onSelect }: Prop
                 rx={3}
                 fill={color}
                 opacity={p.endedAt ? 0.3 : p.key === selectedKey ? 1 : 0.75}
-                stroke={p.key === selectedKey ? '#fff' : 'none'}
+                stroke={p.key === selectedKey ? 'currentColor' : 'none'}
               />
             </g>
           );
