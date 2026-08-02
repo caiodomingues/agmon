@@ -35,10 +35,13 @@ npm start   # http://localhost:4600
   polling; aparecem com CPU/RAM/cmdline indisponíveis.
 - Processos finalizados ficam esmaecidos por 5 minutos (`retainEndedMs`).
 
-## Wrappers de log
+## Wrappers de log (opcionais)
 
-O Windows não permite ler o stdout de um processo já em execução, então a
-captura de logs é opt-in via wrapper. Instale as funções no seu perfil do
+**Os wrappers não são necessários para o monitoramento.** Qualquer harness
+iniciado normalmente aparece no dashboard com árvore, CPU/RAM e timeline; o
+wrapper só adiciona a captura de logs para o painel lateral — o Windows não
+permite ler o stdout de um processo já em execução, então essa captura é
+opt-in no momento de iniciar. Instale as funções no seu perfil do
 PowerShell (idempotente):
 
 ```powershell
@@ -54,6 +57,14 @@ opencode-mon run "fix tests"
 kimi-mon ...
 # ou a forma genérica:
 agmon <comando> <args...>
+```
+
+As funções valem para **PowerShell** (sessão nova após instalar). No
+**cmd.exe**, use o shim `wrappers\agmon.cmd` — chame pelo caminho completo ou
+adicione a pasta `wrappers` ao PATH:
+
+```cmd
+E:\Repos\agmon\wrappers\agmon.cmd claude -p "..."
 ```
 
 O wrapper redireciona stdout/stderr para `logs/<harness>-<timestamp>-<pid>.log`
