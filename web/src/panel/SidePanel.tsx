@@ -1,10 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { XIcon, SearchIcon, FolderIcon, CopyIcon, FolderOpenIcon, SquareIcon } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import {
+  XIcon,
+  FolderIcon,
+  CopyIcon,
+  FolderOpenIcon,
+  SquareIcon,
+  Columns2Icon,
+  DownloadIcon,
+  TriangleAlertIcon,
+} from 'lucide-react';
 import { toast } from 'sonner';
-import type { HarnessDef, ProcessNode } from '../types';
+import type { Activity, HarnessDef, ProcessNode } from '../types';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Switch } from '@/components/ui/switch';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -17,6 +24,7 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { Sparkline } from './Sparkline';
+import { LogView } from './LogView';
 
 interface Props {
   proc: ProcessNode;
@@ -26,12 +34,22 @@ interface Props {
   onClose: () => void;
   onKill: (pid: number) => void;
   onOpenLogDir: () => void;
+  compareProc: ProcessNode | null;
+  compareLogLines: string[] | null;
+  onCompare: (key: string | null) => void;
 }
 
-export function SidePanel({ proc, harness, logLines, onClose, onKill, onOpenLogDir }: Props): JSX.Element {
-  const [search, setSearch] = useState('');
-  const [autoScroll, setAutoScroll] = useState(true);
-  const logRef = useRef<HTMLDivElement>(null);
+export function SidePanel({
+  proc,
+  harness,
+  logLines,
+  onClose,
+  onKill,
+  onOpenLogDir,
+  compareProc,
+  compareLogLines,
+  onCompare,
+}: Props): JSX.Element {
   const [, forceTick] = useState(0);
 
   // Re-render a cada segundo para o uptime andar.
@@ -39,19 +57,6 @@ export function SidePanel({ proc, harness, logLines, onClose, onKill, onOpenLogD
     const t = setInterval(() => forceTick((n) => n + 1), 1000);
     return () => clearInterval(t);
   }, []);
-
-  useEffect(() => {
-    if (autoScroll && logRef.current) {
-      logRef.current.scrollTop = logRef.current.scrollHeight;
-    }
-  }, [logLines, autoScroll]);
-
-  const onLogScroll = (): void => {
-    const el = logRef.current;
-    if (!el) return;
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 30;
-    setAutoScroll(atBottom);
-  };
 
   const sparkColor = harness?.color ?? 'var(--muted-foreground)';
 
@@ -62,12 +67,12 @@ export function SidePanel({ proc, harness, logLines, onClose, onKill, onOpenLogD
     );
   };
 
-  const filtered = useMemo(() => {
-    if (!logLines) return null;
-    if (!search.trim()) return logLines;
-    const q = search.toLowerCase();
-    return logLines.filter((l) => l.toLowerCase().includes(q));
-  }, [logLines, search]);
+  const sameNode = compareProc != null && compareProc.key === proc.key;
+  // Só o harness do nó selecionado chega por prop; cores/labels do fixado só são
+  // conhecidas quando ambos são do mesmo harness.
+  const sameHarness = compareProc != null && compareProc.harnessId === proc.harnessId;
+  const compareColor = sameHarness ? harness?.color : undefined;
+  const compareLabel = sameHarness ? (harness?.label ?? proc.harnessId) : (compareProc?.harnessId ?? '');
 
   return (
     <aside className="flex h-full flex-col overflow-hidden border-l bg-card/50">
@@ -85,7 +90,20 @@ export function SidePanel({ proc, harness, logLines, onClose, onKill, onOpenLogD
           <span>CPU {proc.cpuPercent != null ? `${proc.cpuPercent.toFixed(1)}%` : '—'}</span>
           <span>RAM {proc.memMB != null ? `${proc.memMB} MB` : '—'}</span>
           <span>PPID {proc.ppid}</span>
+          <span className={stateClass(proc.activity.state)}>{proc.activity.state}</span>
+          <span>
+            ativo {fmtDur(proc.activity.activeMs)} · ocioso {fmtDur(proc.activity.idleMs)}
+          </span>
+          {proc.activity.logLinesPerMin != null && (
+            <span>{proc.activity.logLinesPerMin} linhas/min</span>
+          )}
         </div>
+        {proc.anomalies.length > 0 && (
+          <div className="mt-1 flex items-start gap-1.5 text-[11px] text-amber-500">
+            <TriangleAlertIcon className="mt-px size-3.5 shrink-0" />
+            <span>{proc.anomalies.map(anomalyLabel).join(' · ')}</span>
+          </div>
+        )}
       </div>
 
       {proc.cwd && (
@@ -126,6 +144,20 @@ export function SidePanel({ proc, harness, logLines, onClose, onKill, onOpenLogD
           <FolderOpenIcon />
           abrir pasta de logs
         </Button>
+        {proc.logId != null && !sameNode && (
+          <Button variant="outline" size="sm" onClick={() => onCompare(proc.key)}>
+            <Columns2Icon />
+            comparar
+          </Button>
+        )}
+        {proc.logId != null && (
+          <Button variant="outline" size="sm" asChild>
+            <a href={`/api/export/${proc.logId}`} download>
+              <DownloadIcon />
+              exportar
+            </a>
+          </Button>
+        )}
         {proc.endedAt == null && (
           <AlertDialog>
             <AlertDialogTrigger asChild>
@@ -172,61 +204,71 @@ export function SidePanel({ proc, harness, logLines, onClose, onKill, onOpenLogD
         </div>
       )}
 
-      {filtered === null ? (
-        <div className="m-3 rounded-md border border-dashed p-3 text-xs leading-relaxed text-muted-foreground">
-          Sem logs para este processo — ele foi iniciado fora do wrapper.
-          <br />
-          Para capturar logs, inicie com{' '}
-          <code className="rounded bg-muted px-1">{proc.harnessId}-mon</code> (ou{' '}
-          <code className="rounded bg-muted px-1">agmon {proc.harnessId} …</code>).
-        </div>
+      {compareProc == null ? (
+        <LogView lines={logLines} harnessId={proc.harnessId} accentColor={harness?.color} />
       ) : (
-        <>
-          <div className="flex items-center gap-3 px-3 pt-3 pb-2">
-            <div className="relative flex-1">
-              <SearchIcon className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                className="h-8 pl-8 text-xs"
-                placeholder="buscar nos logs…"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </div>
-            <label className="flex items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground">
-              <Switch checked={autoScroll} onCheckedChange={setAutoScroll} />
-              auto-scroll
-            </label>
-          </div>
-          <div
-            className="mx-3 mb-3 flex-1 overflow-auto rounded-md border bg-background p-2 font-mono text-[11px] leading-normal break-all whitespace-pre-wrap"
-            ref={logRef}
-            onScroll={onLogScroll}
-          >
-            {filtered.length === 0 && (
-              <span className="text-muted-foreground">(sem linhas ainda)</span>
-            )}
-            {filtered.map((line, i) => (
-              <div key={i}>{highlight(line, search)}</div>
-            ))}
-          </div>
-        </>
+        <div className="grid min-h-0 flex-1 grid-cols-2 gap-2">
+          <LogView
+            lines={compareLogLines}
+            harnessId={compareProc.harnessId}
+            accentColor={compareColor}
+            header={
+              <div className="flex items-center justify-between gap-2 px-3 pt-3">
+                <span className="truncate text-xs font-medium" style={{ color: compareColor }}>
+                  {compareLabel} · PID {compareProc.pid}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-5 shrink-0"
+                  onClick={() => onCompare(null)}
+                  aria-label="desafixar comparação"
+                >
+                  <XIcon />
+                </Button>
+              </div>
+            }
+          />
+          <LogView
+            lines={logLines}
+            harnessId={proc.harnessId}
+            accentColor={harness?.color}
+            header={
+              <div className="px-3 pt-3">
+                <span className="truncate text-xs font-medium" style={{ color: harness?.color }}>
+                  {harness?.label ?? proc.harnessId} · PID {proc.pid}
+                </span>
+                {sameNode && (
+                  <div className="text-[11px] text-muted-foreground">
+                    selecione outro nó para comparar
+                  </div>
+                )}
+              </div>
+            }
+          />
+        </div>
       )}
     </aside>
   );
 }
 
-function highlight(line: string, search: string): JSX.Element | string {
-  const q = search.trim();
-  if (!q) return line;
-  const idx = line.toLowerCase().indexOf(q.toLowerCase());
-  if (idx === -1) return line;
-  return (
-    <>
-      {line.slice(0, idx)}
-      <mark className="rounded-xs bg-amber-500 text-background">{line.slice(idx, idx + q.length)}</mark>
-      {line.slice(idx + q.length)}
-    </>
-  );
+function stateClass(state: Activity['state']): string {
+  if (state === 'ativo') return 'text-emerald-500';
+  if (state === 'inativo-longo') return 'text-amber-500';
+  return 'text-muted-foreground';
+}
+
+function anomalyLabel(a: string): string {
+  if (a === 'cpu-zerada') return 'CPU zerada há muito tempo';
+  if (a === 'ram-crescente') return 'RAM crescendo continuamente';
+  return a;
+}
+
+function fmtDur(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 60000));
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  return h > 0 ? `${h}h${m}m` : `${m}m`;
 }
 
 function uptime(startedAt: string | null): string {

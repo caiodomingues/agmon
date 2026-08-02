@@ -1,4 +1,4 @@
-import type { AgmonConfig, ChildProc, ProcessNode } from './types.js';
+import type { Activity, ActivityState, AgmonConfig, ChildProc, ProcessNode } from './types.js';
 import type { PolledProcess } from './poller.js';
 
 export interface LogBinding {
@@ -19,9 +19,23 @@ interface TrackedNode extends ProcessNode {
   lastSeen: number;
 }
 
+interface ActivityCounters {
+  activeMs: number;
+  idleMs: number;
+  /** Tempo acumulado desde a última amostra com cpu acima do limiar. */
+  idleStreakMs: number;
+  lastPollAt: number | null;
+}
+
 const MAX_CHILDREN = 15;
 const CHILD_CMD_MAX = 120;
 const HISTORY_SIZE = 90;
+const IDLE_CPU_PERCENT = 1;
+const DEFAULT_IDLE_MINUTES = 5;
+const DEFAULT_RAM_GROWTH_SAMPLES = 30;
+const RAM_GROWTH_RATIO = 0.2;
+/** Colchão para o ruído de amostragem do working set. */
+const RAM_DIP_TOLERANCE_MB = 1;
 
 // Shells apenas invocam harnesses, nunca SÃO um harness — sem isso, o
 // powershell que roda o wrapper (cmdline contém "agmon.ps1 opencode ...")
@@ -40,10 +54,16 @@ const SHELL_NAMES = new Set([
 export class ProcessTree {
   private nodes = new Map<string, TrackedNode>();
   private histories = new Map<string, { cpu: number[]; mem: number[] }>();
+  private counters = new Map<string, ActivityCounters>();
   private harnessRegexes: { id: string; regexes: RegExp[] }[];
   private ignoreRegexes: RegExp[];
+  private idleThresholdMs: number;
+  private ramGrowthSamples: number;
 
   constructor(private config: AgmonConfig) {
+    this.idleThresholdMs =
+      (config.activity?.idleMinutes ?? DEFAULT_IDLE_MINUTES) * 60_000;
+    this.ramGrowthSamples = config.activity?.ramGrowthSamples ?? DEFAULT_RAM_GROWTH_SAMPLES;
     this.harnessRegexes = config.harnesses.map((h) => ({
       id: h.id,
       regexes: h.patterns.map((p) => new RegExp(p, 'i')),
@@ -52,7 +72,11 @@ export class ProcessTree {
   }
 
   /** Ingest a full poll and return the current set of nodes to display. */
-  update(procs: PolledProcess[], bindings: LogBinding[]): TreeUpdate {
+  update(
+    procs: PolledProcess[],
+    bindings: LogBinding[],
+    logRates: Map<string, number> = new Map(),
+  ): TreeUpdate {
     const now = Date.now();
     const byPid = new Map<number, PolledProcess>();
     const byPpid = new Map<number, PolledProcess[]>();
@@ -75,6 +99,7 @@ export class ProcessTree {
       const memMB = p.mem != null ? Math.round(p.mem / 1024 / 1024) : null;
       const logId = existing?.logId ?? this.matchLog(p, byPid, bindings);
       const history = this.pushHistory(key, p.cpuPercent, memMB);
+      const activity = this.pushActivity(key, p.cpuPercent, now, logId, logRates);
       const node: TrackedNode = {
         key,
         pid: p.pid,
@@ -92,6 +117,8 @@ export class ProcessTree {
         children: this.collectChildren(p, byPpid),
         cpuHistory: history.cpu,
         memHistory: history.mem,
+        activity,
+        anomalies: detectAnomalies(activity.state, history.mem, this.ramGrowthSamples),
         lastSeen: now,
       };
       this.nodes.set(key, node);
@@ -102,6 +129,8 @@ export class ProcessTree {
       if (!aliveKeys.has(node.key) && node.endedAt === null) {
         node.endedAt = new Date(now).toISOString();
         node.cpuPercent = null;
+        node.anomalies = [];
+        this.counters.delete(node.key);
         justEnded.push(toPublic(node));
       }
       // A dead parent stays valid (it is still tracked); only prune the edge
@@ -115,6 +144,7 @@ export class ProcessTree {
       if (node.endedAt && now - Date.parse(node.endedAt) > this.config.retainEndedMs) {
         this.nodes.delete(key);
         this.histories.delete(key);
+        this.counters.delete(key);
       }
     }
 
@@ -136,6 +166,49 @@ export class ProcessTree {
     if (entry.cpu.length > HISTORY_SIZE) entry.cpu.splice(0, entry.cpu.length - HISTORY_SIZE);
     if (entry.mem.length > HISTORY_SIZE) entry.mem.splice(0, entry.mem.length - HISTORY_SIZE);
     return { cpu: [...entry.cpu], mem: [...entry.mem] };
+  }
+
+  private pushActivity(
+    key: string,
+    cpuPercent: number | null,
+    now: number,
+    logId: string | null,
+    logRates: Map<string, number>,
+  ): Activity {
+    let counters = this.counters.get(key);
+    if (!counters) {
+      counters = { activeMs: 0, idleMs: 0, idleStreakMs: 0, lastPollAt: null };
+      this.counters.set(key, counters);
+    }
+    // Um poll atrasado (ou o backend suspenso) não deve inflar os contadores
+    // além de um intervalo nominal.
+    const elapsed =
+      counters.lastPollAt === null
+        ? this.config.pollIntervalMs
+        : Math.min(now - counters.lastPollAt, this.config.pollIntervalMs * 3);
+    counters.lastPollAt = now;
+
+    const active = (cpuPercent ?? 0) > IDLE_CPU_PERCENT;
+    if (active) {
+      counters.activeMs += elapsed;
+      counters.idleStreakMs = 0;
+    } else {
+      counters.idleMs += elapsed;
+      counters.idleStreakMs += elapsed;
+    }
+
+    const state: ActivityState = active
+      ? 'ativo'
+      : counters.idleStreakMs < this.idleThresholdMs
+        ? 'ocioso'
+        : 'inativo-longo';
+
+    return {
+      state,
+      activeMs: counters.activeMs,
+      idleMs: counters.idleMs,
+      logLinesPerMin: logId ? logRates.get(logId) ?? 0 : null,
+    };
   }
 
   /**
@@ -225,6 +298,25 @@ export class ProcessTree {
     }
     return null;
   }
+}
+
+function detectAnomalies(state: ActivityState, memHistory: number[], samples: number): string[] {
+  const out: string[] = [];
+  if (state === 'inativo-longo') out.push('cpu-zerada');
+  if (isRamGrowing(memHistory, samples)) out.push('ram-crescente');
+  return out;
+}
+
+function isRamGrowing(memHistory: number[], samples: number): boolean {
+  if (samples < 2 || memHistory.length < samples) return false;
+  const window = memHistory.slice(-samples);
+  const first = window[0];
+  const last = window[window.length - 1];
+  if (first <= 0) return false;
+  for (let i = 1; i < window.length; i++) {
+    if (window[i] < window[i - 1] - RAM_DIP_TOLERANCE_MB) return false;
+  }
+  return (last - first) / first > RAM_GROWTH_RATIO;
 }
 
 function toPublic({ lastSeen: _ignored, ...rest }: TrackedNode): ProcessNode {

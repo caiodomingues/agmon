@@ -17,6 +17,18 @@ export default defineConfig({
         target: 'ws://localhost:4600',
         ws: true,
       },
+      '/api': {
+        target: 'http://localhost:4600',
+      },
+    },
+  },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          graph: ['reactflow', '@dagrejs/dagre'],
+        },
+      },
     },
   },
 });

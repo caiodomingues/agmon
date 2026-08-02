@@ -11,6 +11,18 @@ export interface ChildProc {
   cmd: string;
 }
 
+export type ActivityState = 'ativo' | 'ocioso' | 'inativo-longo';
+
+export interface Activity {
+  state: ActivityState;
+  /** Soma dos intervalos de poll com cpuPercent > 1. */
+  activeMs: number;
+  /** Soma dos intervalos de poll com cpuPercent <= 1 (processo vivo). */
+  idleMs: number;
+  /** Linhas de log recebidas nos últimos 60s; null sem wrapper (sem logId). */
+  logLinesPerMin: number | null;
+}
+
 export interface HistorySession {
   key: string;
   pid: number;
@@ -19,6 +31,8 @@ export interface HistorySession {
   startedAt: string;
   endedAt: string;
   cwd: string | null;
+  /** null em linhas antigas do jsonl, gravadas antes do campo existir. */
+  logId: string | null;
 }
 
 export interface ProcessNode {
@@ -40,6 +54,9 @@ export interface ProcessNode {
   cpuHistory: number[];
   /** Up to 90 memMB samples, oldest first (missing sample = 0). */
   memHistory: number[];
+  activity: Activity;
+  /** 'cpu-zerada' | 'ram-crescente' */
+  anomalies: string[];
 }
 
 export interface SnapshotMsg {

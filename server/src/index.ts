@@ -1,8 +1,9 @@
-import { createServer } from 'node:http';
+import { createServer, type ServerResponse } from 'node:http';
 import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import AdmZip from 'adm-zip';
 import { WebSocketServer, WebSocket } from 'ws';
 import { ProcessPoller } from './poller.js';
 import { ProcessTree } from './tree.js';
@@ -18,6 +19,7 @@ import type {
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const HISTORY_WINDOW_MS = 24 * 60 * 60 * 1000;
 const HISTORY_MAX = 500;
+const LOG_ID_RE = /^[A-Za-z0-9._-]+$/;
 
 async function main(): Promise<void> {
   const config = JSON.parse(
@@ -49,7 +51,11 @@ async function main(): Promise<void> {
   logWatcher.start();
 
   const poller = new ProcessPoller(config.pollIntervalMs, (procs) => {
-    const { nodes, justEnded } = tree.update(procs, logWatcher.getBindings());
+    const { nodes, justEnded } = tree.update(
+      procs,
+      logWatcher.getBindings(),
+      logWatcher.getRates(),
+    );
     liveNodes = nodes;
     if (justEnded.length > 0) {
       const sessions = justEnded.map(toSession);
@@ -68,6 +74,16 @@ async function main(): Promise<void> {
     // serves the frontend and proxies /ws here.
     try {
       const urlPath = (req.url ?? '/').split('?')[0];
+      const exportMatch = /^\/api\/export\/(.+)$/.exec(urlPath);
+      if (exportMatch) {
+        await handleExport(
+          decodeURIComponent(exportMatch[1]),
+          logsDir,
+          () => [...history, ...liveNodes.map(toSession)],
+          res,
+        );
+        return;
+      }
       const rel = urlPath === '/' ? 'index.html' : urlPath.slice(1);
       const filePath = path.join(webDist, path.normalize(rel));
       if (!filePath.startsWith(webDist)) {
@@ -115,13 +131,15 @@ async function main(): Promise<void> {
         });
         return;
       }
-      const logPath = msg.logId ? logWatcher.getLogPath(msg.logId) : null;
-      // explorer.exe sai com código 1 mesmo em sucesso; /select, deve ir
-      // colado ao caminho num argumento só.
-      const args = logPath ? [`/select,${logPath}`] : [logsDir];
-      execFile('explorer.exe', args, { windowsHide: true }, () => {
-        reply(true, logPath ? 'Log selecionado no Explorer.' : 'Pasta de logs aberta no Explorer.');
-      });
+      void (async (): Promise<void> => {
+        const logPath = msg.logId ? await resolveLogPath(msg.logId, logWatcher, logsDir) : null;
+        // explorer.exe sai com código 1 mesmo em sucesso; /select, deve ir
+        // colado ao caminho num argumento só.
+        const args = logPath ? [`/select,${logPath}`] : [logsDir];
+        execFile('explorer.exe', args, { windowsHide: true }, () => {
+          reply(true, logPath ? 'Log selecionado no Explorer.' : 'Pasta de logs aberta no Explorer.');
+        });
+      })();
     });
   });
 
@@ -129,6 +147,62 @@ async function main(): Promise<void> {
     console.log(`[agmon] backend em http://localhost:${config.serverPort} (ws em /ws)`);
     console.log(`[agmon] logs de wrappers em ${logsDir}`);
   });
+}
+
+async function resolveLogPath(
+  logId: string,
+  logWatcher: LogWatcher,
+  logsDir: string,
+): Promise<string | null> {
+  const active = logWatcher.getLogPath(logId);
+  if (active) return active;
+  if (!LOG_ID_RE.test(logId)) return null;
+  const archived = path.join(logsDir, `${logId}.log`);
+  return (await exists(archived)) ? archived : null;
+}
+
+async function handleExport(
+  logId: string,
+  logsDir: string,
+  sessions: () => HistorySession[],
+  res: ServerResponse,
+): Promise<void> {
+  if (!LOG_ID_RE.test(logId)) {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' })
+      .end('agmon: logId inválido.');
+    return;
+  }
+  const logPath = path.join(logsDir, `${logId}.log`);
+  const metaPath = path.join(logsDir, `${logId}.meta.json`);
+  const hasLog = await exists(logPath);
+  const hasMeta = await exists(metaPath);
+  if (!hasLog && !hasMeta) {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' })
+      .end(`agmon: nenhum log ou meta encontrado para "${logId}".`);
+    return;
+  }
+  const zip = new AdmZip();
+  if (hasLog) zip.addLocalFile(logPath);
+  if (hasMeta) zip.addLocalFile(metaPath);
+  const session = sessions().find((s) => s.logId === logId);
+  if (session) {
+    zip.addFile('session.json', Buffer.from(`${JSON.stringify(session, null, 2)}\n`, 'utf8'));
+  }
+  const body = zip.toBuffer();
+  res.writeHead(200, {
+    'Content-Type': 'application/zip',
+    'Content-Disposition': `attachment; filename="agmon-${logId}.zip"`,
+    'Content-Length': body.length,
+  }).end(body);
+}
+
+async function exists(file: string): Promise<boolean> {
+  try {
+    await fs.access(file);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function toSession(node: ProcessNode): HistorySession {
@@ -140,6 +214,7 @@ function toSession(node: ProcessNode): HistorySession {
     startedAt: node.startedAt ?? node.endedAt ?? new Date().toISOString(),
     endedAt: node.endedAt ?? new Date().toISOString(),
     cwd: node.cwd,
+    logId: node.logId,
   };
 }
 
@@ -156,7 +231,7 @@ async function readHistory(file: string): Promise<HistorySession[]> {
     try {
       const parsed = JSON.parse(line) as HistorySession;
       if (typeof parsed.key === 'string' && typeof parsed.endedAt === 'string') {
-        sessions.push(parsed);
+        sessions.push({ ...parsed, logId: typeof parsed.logId === 'string' ? parsed.logId : null });
       }
     } catch {
       // Linha truncada por um shutdown no meio da escrita — ignora.

@@ -1,7 +1,8 @@
 import { memo, type CSSProperties } from 'react';
 import { Handle, Position } from 'reactflow';
 import type { NodeProps } from 'reactflow';
-import type { HarnessDef, ProcessNode } from '../types';
+import { TriangleAlert } from 'lucide-react';
+import type { ActivityState, HarnessDef, ProcessNode } from '../types';
 import { cn } from '@/lib/utils';
 
 export interface HarnessNodeData {
@@ -10,6 +11,12 @@ export interface HarnessNodeData {
   selected: boolean;
   isNew: boolean;
 }
+
+const STATE_DOT: Record<ActivityState, string> = {
+  ativo: 'bg-emerald-500',
+  ocioso: 'bg-zinc-500',
+  'inativo-longo': 'bg-amber-500',
+};
 
 const SPARK_W = 56;
 const SPARK_H = 14;
@@ -23,10 +30,17 @@ function sparkPoints(history: number[]): string {
   return pts.map((v, i) => `${(i * stepX).toFixed(1)},${(SPARK_H - (v / max) * SPARK_H).toFixed(1)}`).join(' ');
 }
 
+function fmtMinutes(ms: number): string {
+  return `${Math.floor(ms / 60000)}m`;
+}
+
 export const HarnessNode = memo(function HarnessNode({ data }: NodeProps<HarnessNodeData>): JSX.Element {
   const { proc, harness, selected, isNew } = data;
   const showSpark = !proc.endedAt && proc.cpuHistory.length > 0;
   const cwdName = proc.cwd ? (proc.cwd.split(/[\\/]/).filter(Boolean).pop() ?? proc.cwd) : null;
+  const alive = !proc.endedAt;
+  const state = proc.activity.state;
+  const anomalies = alive ? proc.anomalies : [];
 
   return (
     <div
@@ -45,8 +59,27 @@ export const HarnessNode = memo(function HarnessNode({ data }: NodeProps<Harness
       <Handle type="target" position={Position.Top} className="opacity-0" />
       <div className="flex items-center gap-1.5 text-[13px] font-semibold" style={{ color: harness?.color }}>
         {harness?.label ?? proc.harnessId}
+        {anomalies.length > 0 && (
+          <span className="flex shrink-0 items-center" title={anomalies.join(', ')}>
+            <TriangleAlert className="size-3 text-amber-500" />
+          </span>
+        )}
+        {alive && (
+          <span
+            className={cn(
+              'ml-auto size-[7px] rounded-full',
+              STATE_DOT[state],
+              state === 'ativo' && 'motion-safe:animate-pulse',
+            )}
+            title={`${state} · ativo ${fmtMinutes(proc.activity.activeMs)}`}
+          />
+        )}
         <span
-          className={cn('ml-auto size-[7px] rounded-full', proc.logId ? 'bg-emerald-500' : 'bg-muted-foreground/40')}
+          className={cn(
+            'size-[7px] rounded-full',
+            alive ? 'ml-1' : 'ml-auto',
+            proc.logId ? 'bg-emerald-500' : 'bg-muted-foreground/40',
+          )}
           title={proc.logId ? 'logs disponíveis (wrapper)' : 'sem logs — iniciado fora do wrapper'}
         />
       </div>

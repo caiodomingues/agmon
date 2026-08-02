@@ -4,6 +4,10 @@
   "logsDir": "logs",
   "serverPort": 4600,
   "ignorePatterns": [],
+  "activity": {
+    "idleMinutes": 5,
+    "ramGrowthSamples": 30
+  },
   "harnesses": [
     {
       "id": "claude",

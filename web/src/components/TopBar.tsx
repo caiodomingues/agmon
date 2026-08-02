@@ -1,4 +1,5 @@
-import { Bell, BellOff, Moon, Search, Sun } from 'lucide-react';
+import type { RefObject } from 'react';
+import { Bell, BellOff, History, LayoutDashboard, Moon, Search, Sun } from 'lucide-react';
 import type { HarnessDef } from '@/types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -19,6 +20,9 @@ export interface TopBarProps {
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
   connected: boolean;
+  view: 'dashboard' | 'history';
+  onViewChange: (v: 'dashboard' | 'history') => void;
+  searchRef: RefObject<HTMLInputElement>;
 }
 
 export function TopBar({
@@ -34,6 +38,9 @@ export function TopBar({
   theme,
   onToggleTheme,
   connected,
+  view,
+  onViewChange,
+  searchRef,
 }: TopBarProps): JSX.Element {
   return (
     <header className="flex h-11 shrink-0 items-center gap-4 border-b px-4">
@@ -71,6 +78,7 @@ export function TopBar({
       <div className="relative w-[240px]">
         <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
         <Input
+          ref={searchRef}
           value={query}
           onChange={(e) => onQueryChange(e.target.value)}
           placeholder="buscar pid, comando, cwd…"
@@ -84,6 +92,28 @@ export function TopBar({
       </label>
 
       <div className="ml-auto flex items-center gap-1">
+        <Button
+          variant={view === 'dashboard' ? 'secondary' : 'ghost'}
+          size="icon"
+          className="size-7"
+          onClick={() => onViewChange('dashboard')}
+          title="dashboard"
+          aria-label="ver dashboard"
+          aria-pressed={view === 'dashboard'}
+        >
+          <LayoutDashboard className="size-4" />
+        </Button>
+        <Button
+          variant={view === 'history' ? 'secondary' : 'ghost'}
+          size="icon"
+          className="size-7"
+          onClick={() => onViewChange('history')}
+          title="histórico"
+          aria-label="ver histórico"
+          aria-pressed={view === 'history'}
+        >
+          <History className="size-4" />
+        </Button>
         <Button
           variant="ghost"
           size="icon"

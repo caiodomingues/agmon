@@ -5,6 +5,11 @@ export interface HarnessDef {
   patterns: string[];
 }
 
+export interface ActivityConfig {
+  idleMinutes: number;
+  ramGrowthSamples: number;
+}
+
 export interface AgmonConfig {
   pollIntervalMs: number;
   retainEndedMs: number;
@@ -12,6 +17,19 @@ export interface AgmonConfig {
   serverPort: number;
   ignorePatterns: string[];
   harnesses: HarnessDef[];
+  activity?: Partial<ActivityConfig>;
+}
+
+export type ActivityState = 'ativo' | 'ocioso' | 'inativo-longo';
+
+export interface Activity {
+  state: ActivityState;
+  /** Soma dos intervalos de poll com cpuPercent > 1. */
+  activeMs: number;
+  /** Soma dos intervalos de poll com cpuPercent <= 1 (processo vivo). */
+  idleMs: number;
+  /** Linhas de log recebidas nos últimos 60s; null sem wrapper (sem logId). */
+  logLinesPerMin: number | null;
 }
 
 /** Raw row parsed from the PowerShell/CIM poll. */
@@ -44,6 +62,8 @@ export interface HistorySession {
   startedAt: string;
   endedAt: string;
   cwd: string | null;
+  /** null em linhas antigas do jsonl, gravadas antes do campo existir. */
+  logId: string | null;
 }
 
 /** A tracked harness process as sent to the frontend. */
@@ -70,6 +90,9 @@ export interface ProcessNode {
   cpuHistory: number[];
   /** Up to 90 memMB samples, oldest first (missing sample = 0). */
   memHistory: number[];
+  activity: Activity;
+  /** 'cpu-zerada' | 'ram-crescente' */
+  anomalies: string[];
 }
 
 export interface SnapshotMsg {

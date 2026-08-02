@@ -17,9 +17,13 @@ interface TailState {
   /** Trailing partial line kept until its newline arrives. */
   carry: string;
   buffer: string[];
+  /** Timestamps (ms) das linhas recebidas, para a taxa por minuto. */
+  lineTimes: number[];
 }
 
 const RING_SIZE = 500;
+const RATE_RING_SIZE = 600;
+const RATE_WINDOW_MS = 60_000;
 
 export class LogWatcher {
   private tails = new Map<string, TailState>();
@@ -46,6 +50,18 @@ export class LogWatcher {
 
   getLogPath(logId: string): string | null {
     return this.tails.get(logId)?.logPath ?? null;
+  }
+
+  /** Lines received in the last 60s, per logId. */
+  getRates(): Map<string, number> {
+    const cutoff = Date.now() - RATE_WINDOW_MS;
+    const rates = new Map<string, number>();
+    for (const t of this.tails.values()) {
+      let count = 0;
+      for (let i = t.lineTimes.length - 1; i >= 0 && t.lineTimes[i] >= cutoff; i--) count++;
+      rates.set(t.binding.logId, count);
+    }
+    return rates;
   }
 
   /** Last N lines per stream, for replay to newly connected clients. */
@@ -96,6 +112,7 @@ export class LogWatcher {
           offset: 0,
           carry: '',
           buffer: [],
+          lineTimes: [],
         });
       } catch {
         // Meta file mid-write or malformed — retry on the next scan.
@@ -123,6 +140,13 @@ export class LogWatcher {
 
       t.buffer.push(...lines);
       if (t.buffer.length > RING_SIZE) t.buffer.splice(0, t.buffer.length - RING_SIZE);
+
+      const at = Date.now();
+      for (let i = 0; i < lines.length; i++) t.lineTimes.push(at);
+      if (t.lineTimes.length > RATE_RING_SIZE) {
+        t.lineTimes.splice(0, t.lineTimes.length - RATE_RING_SIZE);
+      }
+
       this.onLines(t.binding.logId, t.binding.harness, lines);
     } catch {
       // Log file not created yet or briefly locked by the writer.

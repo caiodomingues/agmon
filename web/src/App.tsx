@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ImperativePanelHandle } from 'react-resizable-panels';
+import { Star, StarOff } from 'lucide-react';
 import { toast } from 'sonner';
 import { connectWs, type WsHandle } from './ws';
 import type { ClientMsg, HarnessDef, HistorySession, ProcessNode, ServerMsg } from './types';
 import { ProcessGraph } from './graph/ProcessGraph';
 import { SidePanel } from './panel/SidePanel';
 import { Timeline } from './timeline/Timeline';
+import { HistoryView } from './history/HistoryView';
 import { TopBar } from '@/components/TopBar';
+import { Badge } from '@/components/ui/badge';
 import { Toaster } from '@/components/ui/sonner';
+import { cn } from '@/lib/utils';
 import {
   ResizableHandle,
   ResizablePanel,
@@ -17,8 +21,30 @@ import {
 const MAX_LOG_LINES = 2000;
 const THEME_KEY = 'agmon-theme';
 const MUTE_KEY = 'agmon-mute';
+const PINNED_KEY = 'agmon-pinned-projects';
 
 type Theme = 'light' | 'dark';
+type View = 'dashboard' | 'history';
+
+const ANOMALY_TEXT: Record<string, string> = {
+  'cpu-zerada': 'sem uso de CPU há vários minutos — pode estar aguardando input',
+  'ram-crescente': 'uso de RAM crescendo continuamente',
+};
+
+function basename(path: string): string {
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] ?? path;
+}
+
+function initialPinned(): string[] {
+  try {
+    const raw = localStorage.getItem(PINNED_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
+  } catch {
+    return [];
+  }
+}
 
 function initialTheme(): Theme {
   return localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark';
@@ -44,7 +70,13 @@ export default function App(): JSX.Element {
   const [query, setQuery] = useState('');
   const [muted, setMuted] = useState(() => localStorage.getItem(MUTE_KEY) === 'true');
   const [theme, setTheme] = useState<Theme>(bootTheme);
+  const [view, setView] = useState<View>('dashboard');
+  const [compareKey, setCompareKey] = useState<string | null>(null);
+  const [pinnedProjects, setPinnedProjects] = useState<string[]>(initialPinned);
+  const [selectedProjects, setSelectedProjects] = useState<Set<string>>(new Set());
 
+  const searchRef = useRef<HTMLInputElement>(null);
+  const notifiedAnomalies = useRef<Set<string>>(new Set());
   const firstSeen = useRef(new Map<string, number>());
   const sidePanelRef = useRef<ImperativePanelHandle>(null);
   const timelinePanelRef = useRef<ImperativePanelHandle>(null);
@@ -126,6 +158,23 @@ export default function App(): JSX.Element {
         }
         prevAlive.current = alive;
 
+        const current = new Set<string>();
+        for (const p of msg.processes) {
+          if (p.endedAt !== null) continue;
+          for (const anomaly of p.anomalies) {
+            const id = `${p.key}|${anomaly}`;
+            current.add(id);
+            if (notifiedAnomalies.current.has(id)) continue;
+            notifiedAnomalies.current.add(id);
+            if (mutedRef.current) continue;
+            const label = labelsRef.current.get(p.harnessId) ?? p.harnessId;
+            toast.warning(`${label} · PID ${p.pid}: ${ANOMALY_TEXT[anomaly] ?? anomaly}`);
+          }
+        }
+        for (const id of notifiedAnomalies.current) {
+          if (!current.has(id)) notifiedAnomalies.current.delete(id);
+        }
+
         setProcesses(msg.processes);
         break;
       }
@@ -155,11 +204,44 @@ export default function App(): JSX.Element {
     [harnesses],
   );
 
+  const projects = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of processes) {
+      if (p.cwd) set.add(p.cwd);
+    }
+    for (const p of pinnedProjects) set.add(p);
+    const pinned = new Set(pinnedProjects);
+    return [...set].sort((a, b) => {
+      const pa = pinned.has(a) ? 0 : 1;
+      const pb = pinned.has(b) ? 0 : 1;
+      if (pa !== pb) return pa - pb;
+      return basename(a).localeCompare(basename(b));
+    });
+  }, [processes, pinnedProjects]);
+
+  const togglePin = useCallback((path: string): void => {
+    setPinnedProjects((prev) => {
+      const next = prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path];
+      localStorage.setItem(PINNED_KEY, JSON.stringify(next));
+      return next;
+    });
+  }, []);
+
+  const toggleProject = useCallback((path: string): void => {
+    setSelectedProjects((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  }, []);
+
   const visibleProcesses = useMemo(() => {
     const q = query.trim().toLowerCase();
     return processes.filter((p) => {
       if (hiddenHarnesses.has(p.harnessId)) return false;
       if (onlyAlive && p.endedAt !== null) return false;
+      if (selectedProjects.size > 0 && !(p.cwd && selectedProjects.has(p.cwd))) return false;
       if (!q) return true;
       return (
         String(p.pid).includes(q) ||
@@ -168,9 +250,71 @@ export default function App(): JSX.Element {
         (p.cwd?.toLowerCase().includes(q) ?? false)
       );
     });
-  }, [processes, hiddenHarnesses, onlyAlive, query]);
+  }, [processes, hiddenHarnesses, onlyAlive, query, selectedProjects]);
 
   const selected = processes.find((p) => p.key === selectedKey) ?? null;
+
+  const compareProc =
+    compareKey && compareKey !== selectedKey
+      ? processes.find((p) => p.key === compareKey) ?? null
+      : null;
+  const compareLogLines = compareProc?.logId ? logs[compareProc.logId] ?? [] : null;
+
+  const closePanel = useCallback((): void => {
+    setSelectedKey(null);
+    setCompareKey(null);
+  }, []);
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent): void {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const typing =
+        !!target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable);
+
+      if (e.key === '/') {
+        if (typing) return;
+        e.preventDefault();
+        searchRef.current?.focus();
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (document.activeElement === searchRef.current) {
+          searchRef.current?.blur();
+        } else {
+          closePanel();
+        }
+        return;
+      }
+      if (typing) return;
+      if (e.key === 't') {
+        toggleTheme();
+        return;
+      }
+      if (view !== 'dashboard') return;
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        const ordered = [...visibleProcesses].sort((a, b) =>
+          (a.startedAt ?? '').localeCompare(b.startedAt ?? ''),
+        );
+        if (ordered.length === 0) return;
+        const at = ordered.findIndex((p) => p.key === selectedKey);
+        if (at < 0) {
+          setSelectedKey(ordered[0].key);
+          return;
+        }
+        const step = e.key === 'ArrowDown' ? 1 : -1;
+        const next = (at + step + ordered.length) % ordered.length;
+        setSelectedKey(ordered[next].key);
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [view, visibleProcesses, selectedKey, toggleTheme, closePanel]);
 
   return (
     <div className="flex h-screen flex-col overflow-hidden">
@@ -188,71 +332,117 @@ export default function App(): JSX.Element {
         theme={theme}
         onToggleTheme={toggleTheme}
         connected={connected}
+        view={view}
+        onViewChange={setView}
+        searchRef={searchRef}
       />
 
-      <ResizablePanelGroup direction="vertical" className="flex-1">
-        <ResizablePanel defaultSize={75} minSize={30}>
-          <ResizablePanelGroup direction="horizontal">
-            <ResizablePanel defaultSize={selected ? 68 : 100} minSize={30}>
-              <div className="relative h-full">
-                <ProcessGraph
-                  processes={visibleProcesses}
-                  harnessById={harnessById}
-                  selectedKey={selectedKey}
-                  onSelect={setSelectedKey}
-                  firstSeen={firstSeen.current}
-                />
-                {visibleProcesses.length === 0 && (
-                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-center text-sm leading-relaxed text-muted-foreground">
-                    {processes.length === 0 ? (
-                      <>
-                        Nenhum harness detectado.
-                        <br />
-                        Inicie um claude / codex / opencode / kimi e ele aparece aqui em ~2s.
-                      </>
-                    ) : (
-                      'Nenhum processo corresponde aos filtros atuais.'
-                    )}
-                  </div>
-                )}
-              </div>
-            </ResizablePanel>
-            {selected && (
-              <>
-                <ResizableHandle
-                  withHandle
-                  title="arraste para redimensionar · duplo clique restaura"
-                  onDoubleClick={() => sidePanelRef.current?.resize(32)}
-                />
-                <ResizablePanel ref={sidePanelRef} defaultSize={32} minSize={20} maxSize={55}>
-                  <SidePanel
-                    proc={selected}
-                    harness={harnessById.get(selected.harnessId)}
-                    logLines={selected.logId ? logs[selected.logId] ?? [] : null}
-                    onClose={() => setSelectedKey(null)}
-                    onKill={(pid) => send({ type: 'kill', pid })}
-                    onOpenLogDir={() => send({ type: 'openLogDir', logId: selected.logId ?? undefined })}
-                  />
-                </ResizablePanel>
-              </>
-            )}
-          </ResizablePanelGroup>
-        </ResizablePanel>
-        <ResizableHandle
-          withHandle
-          title="arraste para redimensionar · duplo clique restaura"
-          onDoubleClick={() => timelinePanelRef.current?.resize(25)}
+      {projects.length > 0 && (
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b px-4 py-1">
+          {projects.map((path) => {
+            const active = selectedProjects.has(path);
+            const pinned = pinnedProjects.includes(path);
+            return (
+              <Badge
+                key={path}
+                variant={active ? 'secondary' : 'outline'}
+                title={path}
+                className={cn('gap-1 pr-1 font-normal select-none', !active && 'text-muted-foreground')}
+              >
+                <span className="cursor-pointer" onClick={() => toggleProject(path)}>
+                  {basename(path)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => togglePin(path)}
+                  title={pinned ? 'desafixar projeto' : 'fixar projeto'}
+                  aria-label={pinned ? 'desafixar projeto' : 'fixar projeto'}
+                  className="rounded p-0.5 text-muted-foreground hover:text-foreground"
+                >
+                  {pinned ? <Star className="size-3 fill-current" /> : <StarOff className="size-3" />}
+                </button>
+              </Badge>
+            );
+          })}
+        </div>
+      )}
+
+      {view === 'history' ? (
+        <HistoryView
+          sessions={history}
+          harnessById={harnessById}
+          onOpenLog={(logId) => send({ type: 'openLogDir', logId })}
         />
-        <ResizablePanel ref={timelinePanelRef} defaultSize={25} minSize={10} maxSize={50}>
-          <Timeline
-            processes={visibleProcesses}
-            harnessById={harnessById}
-            selectedKey={selectedKey}
-            onSelect={setSelectedKey}
-            history={history}
+      ) : (
+        <ResizablePanelGroup direction="vertical" className="flex-1">
+          <ResizablePanel defaultSize={75} minSize={30}>
+            <ResizablePanelGroup direction="horizontal">
+              <ResizablePanel defaultSize={selected ? 68 : 100} minSize={30}>
+                <div className="relative h-full">
+                  <ProcessGraph
+                    processes={visibleProcesses}
+                    harnessById={harnessById}
+                    selectedKey={selectedKey}
+                    onSelect={setSelectedKey}
+                    firstSeen={firstSeen.current}
+                  />
+                  {visibleProcesses.length === 0 && (
+                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-center text-sm leading-relaxed text-muted-foreground">
+                      {processes.length === 0 ? (
+                        <>
+                          Nenhum harness detectado.
+                          <br />
+                          Inicie um claude / codex / opencode / kimi e ele aparece aqui em ~2s.
+                        </>
+                      ) : (
+                        'Nenhum processo corresponde aos filtros atuais.'
+                      )}
+                    </div>
+                  )}
+                </div>
+              </ResizablePanel>
+              {selected && (
+                <>
+                  <ResizableHandle
+                    withHandle
+                    title="arraste para redimensionar · duplo clique restaura"
+                    onDoubleClick={() => sidePanelRef.current?.resize(32)}
+                  />
+                  <ResizablePanel ref={sidePanelRef} defaultSize={32} minSize={20} maxSize={55}>
+                    <SidePanel
+                      proc={selected}
+                      harness={harnessById.get(selected.harnessId)}
+                      logLines={selected.logId ? logs[selected.logId] ?? [] : null}
+                      onClose={closePanel}
+                      onKill={(pid) => send({ type: 'kill', pid })}
+                      onOpenLogDir={() =>
+                        send({ type: 'openLogDir', logId: selected.logId ?? undefined })
+                      }
+                      compareProc={compareProc}
+                      compareLogLines={compareLogLines}
+                      onCompare={setCompareKey}
+                    />
+                  </ResizablePanel>
+                </>
+              )}
+            </ResizablePanelGroup>
+          </ResizablePanel>
+          <ResizableHandle
+            withHandle
+            title="arraste para redimensionar · duplo clique restaura"
+            onDoubleClick={() => timelinePanelRef.current?.resize(25)}
           />
-        </ResizablePanel>
-      </ResizablePanelGroup>
+          <ResizablePanel ref={timelinePanelRef} defaultSize={25} minSize={10} maxSize={50}>
+            <Timeline
+              processes={visibleProcesses}
+              harnessById={harnessById}
+              selectedKey={selectedKey}
+              onSelect={setSelectedKey}
+              history={history}
+            />
+          </ResizablePanel>
+        </ResizablePanelGroup>
+      )}
     </div>
   );
 }
