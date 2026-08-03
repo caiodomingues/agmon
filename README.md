@@ -159,7 +159,11 @@ Restart `npm run dev` after editing the config. For log capture, add a matching 
 
 ## Contributing
 
-Issues and pull requests are welcome, bug reports from Linux and macOS especially. Run `npm run typecheck` before submitting, and keep changes focused.
+Issues and pull requests are welcome, bug reports from Linux and macOS especially. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to get set up and what to check before opening a pull request.
+
+## Security
+
+The backend binds to `127.0.0.1` and has no authentication by design, but requests from other origins are still rejected. See [SECURITY.md](SECURITY.md) for the threat model and how to report a vulnerability privately.
 
 ## License
 
