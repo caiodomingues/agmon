@@ -35,6 +35,15 @@ export interface HistorySession {
   logId: string | null;
 }
 
+/** A subagent currently working under a session. */
+export interface ActiveAgent {
+  id: string;
+  /** 'general-purpose', 'workflow-subagent', a custom agent name, … */
+  type: string;
+  tool: string | null;
+  since: string;
+}
+
 /** Live state of a Claude Code session, fed by its hooks. */
 export interface SessionInfo {
   sessionId: string;
@@ -42,6 +51,7 @@ export interface SessionInfo {
   currentTool: string | null;
   currentToolSince: string | null;
   activeSubagents: number;
+  agents: ActiveAgent[];
   toolCount: number;
   lastEventAt: string | null;
 }
@@ -55,6 +65,8 @@ export interface AgentEvent {
   kind: string;
   label: string;
   detail: string | null;
+  /** Set when the event came from a subagent rather than the session itself. */
+  agentType?: string | null;
 }
 
 export interface ProcessNode {

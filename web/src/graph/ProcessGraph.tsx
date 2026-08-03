@@ -1,5 +1,5 @@
-import { useMemo } from 'react';
-import ReactFlow, { Background, Controls, MarkerType } from 'reactflow';
+import { useEffect, useMemo } from 'react';
+import ReactFlow, { Background, Controls, MarkerType, useNodesState } from 'reactflow';
 import type { Edge, Node } from 'reactflow';
 import 'reactflow/dist/style.css';
 import dagre from '@dagrejs/dagre';
@@ -33,15 +33,26 @@ export function ProcessGraph({
   firstSeen,
   sessionExtras,
 }: Props): JSX.Element {
-  const { nodes, edges } = useMemo(
+  const { nodes: layout, edges } = useMemo(
     () => buildGraph(processes, harnessById, selectedKey, firstSeen, sessionExtras),
     [processes, harnessById, selectedKey, firstSeen, sessionExtras],
   );
+  const [nodes, setNodes, onNodesChange] = useNodesState<HarnessNodeData>([]);
+
+  // Each poll rebuilds the node objects; carrying the measured size over keeps
+  // React Flow from hiding nodes it would only re-measure on a size change.
+  useEffect(() => {
+    setNodes((prev) => {
+      const measured = new Map(prev.map((n) => [n.id, { width: n.width, height: n.height }]));
+      return layout.map((n) => ({ ...n, ...(measured.get(n.id) ?? {}) }));
+    });
+  }, [layout, setNodes]);
 
   return (
     <ReactFlow
       nodes={nodes}
       edges={edges}
+      onNodesChange={onNodesChange}
       nodeTypes={NODE_TYPES}
       onNodeClick={(_, node) => onSelect(node.id)}
       fitView

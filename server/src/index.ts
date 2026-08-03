@@ -73,9 +73,40 @@ async function main(): Promise<void> {
   });
   poller.start();
 
+  const allowedOrigins = new Set([
+    `http://localhost:${config.serverPort}`,
+    `http://127.0.0.1:${config.serverPort}`,
+    // Vite dev server: its proxy forwards the browser's Origin verbatim.
+    'http://localhost:5173',
+    'http://127.0.0.1:5173',
+  ]);
+  const allowedHosts = new Set([
+    `localhost:${config.serverPort}`,
+    `127.0.0.1:${config.serverPort}`,
+    `[::1]:${config.serverPort}`,
+    // The Vite proxy forwards the browser's Host unchanged.
+    'localhost:5173',
+    '127.0.0.1:5173',
+  ]);
+
+  /**
+   * The loopback bind alone does not keep other origins out: a page on any
+   * site can open ws://127.0.0.1 (WebSocket ignores the same-origin policy),
+   * and DNS rebinding turns a hostile hostname into a same-origin fetch.
+   */
+  const originAllowed = (origin: string | undefined): boolean =>
+    origin === undefined || allowedOrigins.has(origin);
+  const hostAllowed = (host: string | undefined): boolean =>
+    host !== undefined && allowedHosts.has(host);
+
   const webDist = path.join(ROOT, 'web', 'dist');
   const httpServer = createServer(async (req, res) => {
     try {
+      if (!hostAllowed(req.headers.host) || !originAllowed(req.headers.origin)) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' })
+          .end('agmon: request rejected (unexpected Host or Origin).');
+        return;
+      }
       const urlPath = (req.url ?? '/').split('?')[0];
       if (urlPath === '/api/events') {
         if (req.method !== 'POST') {
@@ -131,7 +162,12 @@ async function main(): Promise<void> {
     }
   });
 
-  const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
+  const wss = new WebSocketServer({
+    server: httpServer,
+    path: '/ws',
+    verifyClient: (info: { origin: string; req: IncomingMessage }) =>
+      originAllowed(info.origin || undefined) && hostAllowed(info.req.headers.host),
+  });
   wss.on('connection', (ws) => {
     clients.add(ws);
     ws.on('close', () => clients.delete(ws));

@@ -9,6 +9,7 @@ import {
   DownloadIcon,
   TriangleAlertIcon,
   WrenchIcon,
+  ZapIcon,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Activity, AgentEvent, HarnessDef, ProcessNode } from '../types';
@@ -157,6 +158,25 @@ export function SidePanel({
               </span>
             )}
           </div>
+          {proc.session.agents.length > 0 && (
+            <div className="mt-1 flex flex-wrap gap-1">
+              {proc.session.agents.map((a) => (
+                <span
+                  key={a.id}
+                  className="flex items-center gap-1 rounded-sm border px-1 py-0.5 text-[10px] text-muted-foreground"
+                  title={`${a.type} · ${a.id}`}
+                >
+                  <ZapIcon className="size-2.5 shrink-0 text-amber-500" />
+                  <span className="max-w-[110px] truncate">{a.type}</span>
+                  {a.tool && (
+                    <span className="font-mono" style={{ color: harness?.color }}>
+                      {a.tool}
+                    </span>
+                  )}
+                </span>
+              ))}
+            </div>
+          )}
           {events == null || events.length === 0 ? (
             <div className="mt-1 text-[11px] text-muted-foreground">{t('session.noEvents')}</div>
           ) : (
