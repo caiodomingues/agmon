@@ -22,6 +22,10 @@ const HISTORY_WINDOW_MS = 24 * 60 * 60 * 1000;
 const HISTORY_MAX = 500;
 const LOG_ID_RE = /^[A-Za-z0-9._-]+$/;
 const EVENT_BODY_MAX = 256 * 1024;
+const WS_MAX_PAYLOAD = 1024 * 1024;
+const WS_MAX_CLIENTS = 32;
+/** Must match `server.port` in web/vite.config.ts, which pins it with strictPort. */
+const VITE_DEV_PORT = 5173;
 
 async function main(): Promise<void> {
   const config = JSON.parse(
@@ -65,6 +69,7 @@ async function main(): Promise<void> {
     if (justEnded.length > 0) {
       const sessions = justEnded.map(toSession);
       history.push(...sessions);
+      if (history.length > HISTORY_MAX * 2) history.splice(0, history.length - HISTORY_MAX);
       void fs
         .appendFile(historyFile, sessions.map((s) => `${JSON.stringify(s)}\n`).join(''), 'utf8')
         .catch((err: Error) => console.error('[agmon] history not persisted:', err.message));
@@ -77,16 +82,16 @@ async function main(): Promise<void> {
     `http://localhost:${config.serverPort}`,
     `http://127.0.0.1:${config.serverPort}`,
     // Vite dev server: its proxy forwards the browser's Origin verbatim.
-    'http://localhost:5173',
-    'http://127.0.0.1:5173',
+    `http://localhost:${VITE_DEV_PORT}`,
+    `http://127.0.0.1:${VITE_DEV_PORT}`,
   ]);
   const allowedHosts = new Set([
     `localhost:${config.serverPort}`,
     `127.0.0.1:${config.serverPort}`,
     `[::1]:${config.serverPort}`,
     // The Vite proxy forwards the browser's Host unchanged.
-    'localhost:5173',
-    '127.0.0.1:5173',
+    `localhost:${VITE_DEV_PORT}`,
+    `127.0.0.1:${VITE_DEV_PORT}`,
   ]);
 
   /**
@@ -97,7 +102,7 @@ async function main(): Promise<void> {
   const originAllowed = (origin: string | undefined): boolean =>
     origin === undefined || allowedOrigins.has(origin);
   const hostAllowed = (host: string | undefined): boolean =>
-    host !== undefined && allowedHosts.has(host);
+    host !== undefined && allowedHosts.has(host.toLowerCase());
 
   const webDist = path.join(ROOT, 'web', 'dist');
   const httpServer = createServer(async (req, res) => {
@@ -111,6 +116,15 @@ async function main(): Promise<void> {
       if (urlPath === '/api/events') {
         if (req.method !== 'POST') {
           res.writeHead(405, { Allow: 'POST' }).end();
+          return;
+        }
+        // Requiring a non-simple Content-Type forces a CORS preflight, which
+        // no cross-site page can satisfy against this server. Only browsers are
+        // held to it: they always send Origin on POST, hook clients never do and
+        // their Content-Type is not under this project's control.
+        if (req.headers.origin !== undefined && !isJsonContentType(req.headers['content-type'])) {
+          res.writeHead(415, { 'Content-Type': 'text/plain; charset=utf-8' })
+            .end('agmon: /api/events requires Content-Type: application/json.');
           return;
         }
         const raw = await readBody(req, EVENT_BODY_MAX);
@@ -145,8 +159,10 @@ async function main(): Promise<void> {
         return;
       }
       const rel = urlPath === '/' ? 'index.html' : urlPath.slice(1);
-      const filePath = path.join(webDist, path.normalize(rel));
-      if (!filePath.startsWith(webDist)) {
+      const filePath = path.resolve(webDist, path.normalize(rel));
+      // A string prefix test would also accept siblings such as web/dist-old.
+      const within = path.relative(webDist, filePath);
+      if (within !== '' && (within.startsWith('..') || path.isAbsolute(within))) {
         res.writeHead(403).end();
         return;
       }
@@ -165,12 +181,21 @@ async function main(): Promise<void> {
   const wss = new WebSocketServer({
     server: httpServer,
     path: '/ws',
+    maxPayload: WS_MAX_PAYLOAD,
     verifyClient: (info: { origin: string; req: IncomingMessage }) =>
       originAllowed(info.origin || undefined) && hostAllowed(info.req.headers.host),
   });
   wss.on('connection', (ws) => {
+    if (clients.size >= WS_MAX_CLIENTS) {
+      // Closed before the initial hello/logtail/history/eventlog burst.
+      ws.close(1013, 'agmon: too many connections');
+      return;
+    }
     clients.add(ws);
     ws.on('close', () => clients.delete(ws));
+    // Protocol errors (an over-maxPayload frame among them) emit 'error' on the
+    // socket; without a listener Node turns that into an uncaught exception.
+    ws.on('error', () => clients.delete(ws));
     ws.send(JSON.stringify({
       type: 'hello',
       config: { harnesses: config.harnesses, retainEndedMs: config.retainEndedMs },
@@ -329,6 +354,11 @@ async function handleExport(
   }).end(body);
 }
 
+function isJsonContentType(value: string | undefined): boolean {
+  if (value === undefined) return false;
+  return value.split(';')[0].trim().toLowerCase() === 'application/json';
+}
+
 /** Resolves null on overflow, transport error or empty body. */
 function readBody(req: IncomingMessage, max: number): Promise<string | null> {
   return new Promise((resolve) => {
@@ -385,18 +415,36 @@ async function readHistory(file: string): Promise<HistorySession[]> {
     return [];
   }
   const sessions: HistorySession[] = [];
+  let dropped = false;
+  const cutoff = Date.now() - HISTORY_WINDOW_MS;
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
     try {
       const parsed = JSON.parse(line) as HistorySession;
-      if (typeof parsed.key === 'string' && typeof parsed.endedAt === 'string') {
-        sessions.push({ ...parsed, logId: typeof parsed.logId === 'string' ? parsed.logId : null });
+      if (typeof parsed.key !== 'string' || typeof parsed.endedAt !== 'string') {
+        dropped = true;
+        continue;
       }
+      const at = Date.parse(parsed.endedAt);
+      if (!Number.isFinite(at) || at < cutoff) {
+        dropped = true;
+        continue;
+      }
+      sessions.push({ ...parsed, logId: typeof parsed.logId === 'string' ? parsed.logId : null });
     } catch {
       // Line truncated by a shutdown mid-write.
+      dropped = true;
     }
   }
-  return sessions;
+  const kept = sessions.slice(-HISTORY_MAX);
+  // The file is append-only during a run, so boot is the only chance to compact
+  // it; without this it grows for the lifetime of the install.
+  if (dropped || kept.length !== sessions.length) {
+    await fs
+      .writeFile(file, kept.map((s) => `${JSON.stringify(s)}\n`).join(''), 'utf8')
+      .catch((err: Error) => console.error('[agmon] history not compacted:', err.message));
+  }
+  return kept;
 }
 
 function recentHistory(sessions: HistorySession[]): HistorySession[] {
@@ -434,6 +482,6 @@ function contentType(filePath: string): string {
 }
 
 main().catch((err) => {
-  console.error('[agmon] falha fatal:', err);
+  console.error('[agmon] fatal error:', err);
   process.exit(1);
 });

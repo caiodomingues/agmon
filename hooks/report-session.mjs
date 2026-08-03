@@ -4,8 +4,11 @@
 // Hooks must never disturb the agent: every failure exits 0 silently.
 import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const ENDPOINT = 'http://127.0.0.1:4600/api/events';
+const CONFIG_FILE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'config', 'harnesses.json');
+const DEFAULT_PORT = 4600;
 const MAX_DEPTH = 15;
 const POST_TIMEOUT_MS = 1500;
 const PROBE_TIMEOUT_MS = 4000;
@@ -84,15 +87,28 @@ async function collectPids() {
   return pids;
 }
 
+/** Port the dashboard listens on; anything unexpected falls back to the default. */
+async function resolvePort() {
+  try {
+    const parsed = JSON.parse((await readFile(CONFIG_FILE, 'utf8')).replace(/^﻿/, ''));
+    const port = parsed?.serverPort;
+    if (Number.isInteger(port) && port > 0 && port < 65536) return port;
+  } catch {
+    // Config missing or unreadable: never let it disturb the agent.
+  }
+  return DEFAULT_PORT;
+}
+
 async function main() {
   const hook = await readStdin();
   const sessionId = hook && typeof hook.session_id === 'string' ? hook.session_id : null;
   if (!sessionId) return;
+  const endpoint = `http://127.0.0.1:${await resolvePort()}/api/events`;
   const pids = await collectPids();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), POST_TIMEOUT_MS);
   try {
-    await fetch(ENDPOINT, {
+    await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

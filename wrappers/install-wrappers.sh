@@ -11,8 +11,12 @@ wrapper_path="$script_dir/agmon.sh"
 
 chmod +x "$wrapper_path" 2>/dev/null || true
 
+# Single quotes are closed, escaped and reopened so an apostrophe in the install
+# path cannot end the literal and break parsing of the whole rc file.
+wrapper_path_esc=${wrapper_path//\'/\'\\\'\'}
+
 block="$begin_marker
-agmon() { bash '$wrapper_path' \"\$@\"; }
+agmon() { bash '$wrapper_path_esc' \"\$@\"; }
 claude-mon() { agmon claude \"\$@\"; }
 codex-mon() { agmon codex \"\$@\"; }
 opencode-mon() { agmon opencode \"\$@\"; }
@@ -39,12 +43,21 @@ done
 printf '%s\n' "$rc_files" | while IFS= read -r rc; do
   if grep -qF "$begin_marker" "$rc"; then
     tmp="$rc.agmon.tmp"
-    awk -v b="$begin_marker" -v e="$end_marker" '
+    [ -f "$rc.agmon.bak" ] || cp -p "$rc" "$rc.agmon.bak"
+    if awk -v b="$begin_marker" -v e="$end_marker" '
       $0 == b { skip = 1; next }
       $0 == e { skip = 0; next }
       !skip { print }
-    ' "$rc" > "$tmp"
-    mv "$tmp" "$rc"
+    ' "$rc" > "$tmp" && [ -f "$tmp" ]; then
+      # Copy through the path instead of renaming over it, so a dotfiles
+      # symlink, the inode and the original mode survive the rewrite.
+      cat "$tmp" > "$rc"
+      rm -f "$tmp"
+    else
+      rm -f "$tmp"
+      echo "agmon: failed to rewrite $rc, left untouched (backup: $rc.agmon.bak)" >&2
+      continue
+    fi
     printf '%s\n' "$block" >> "$rc"
     echo "agmon: wrappers updated in $rc"
   else

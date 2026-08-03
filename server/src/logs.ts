@@ -24,6 +24,9 @@ interface TailState {
 const RING_SIZE = 500;
 const RATE_RING_SIZE = 600;
 const RATE_WINDOW_MS = 60_000;
+const MAX_LINE = 8192;
+const LOG_ID_RE = /^[A-Za-z0-9._-]+$/;
+const LOG_NAME_RE = /^[A-Za-z0-9._-]+\.log$/;
 
 export class LogWatcher {
   private tails = new Map<string, TailState>();
@@ -95,11 +98,17 @@ export class LogWatcher {
     for (const entry of entries) {
       if (!entry.endsWith('.meta.json')) continue;
       const logId = entry.replace(/\.meta\.json$/, '');
+      if (!LOG_ID_RE.test(logId)) continue;
       if (this.tails.has(logId)) continue;
       try {
         const metaPath = path.join(this.logsDir, entry);
         const meta = JSON.parse(await fs.readFile(metaPath, 'utf8')) as MetaFile;
-        if (typeof meta.wrapperPid !== 'number' || !meta.log) continue;
+        if (typeof meta.wrapperPid !== 'number' || typeof meta.log !== 'string' || !meta.log) continue;
+        // Meta files are attacker-writable: any process can drop one in logs/.
+        const logPath = path.resolve(this.logsDir, meta.log);
+        const rel = path.relative(this.logsDir, logPath);
+        if (rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) continue;
+        if (!LOG_NAME_RE.test(path.basename(logPath))) continue;
         this.tails.set(logId, {
           binding: {
             logId,
@@ -107,7 +116,7 @@ export class LogWatcher {
             harness: meta.harness,
             cwd: typeof meta.cwd === 'string' ? meta.cwd : null,
           },
-          logPath: path.isAbsolute(meta.log) ? meta.log : path.join(this.logsDir, meta.log),
+          logPath,
           offset: 0,
           carry: '',
           buffer: [],
@@ -133,7 +142,8 @@ export class LogWatcher {
 
       const text = t.carry + buf.toString('utf8');
       const parts = text.split(/\r\n|\n|\r/);
-      t.carry = parts.pop() ?? '';
+      const tail = parts.pop() ?? '';
+      t.carry = tail.length > MAX_LINE ? tail.slice(0, MAX_LINE) : tail;
       const lines = parts.filter((l) => l.length > 0).map(stripAnsi);
       if (lines.length === 0) return;
 
@@ -156,9 +166,11 @@ export class LogWatcher {
 }
 
 // TUIs emit heavy escape sequences when stdout is a pipe.
+// The OSC branch excludes ESC from the negated class so a missing terminator
+// stops at the next ESC instead of rescanning the whole line.
 // eslint-disable-next-line no-control-regex
-const ANSI_RE = /\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*(\x07|\x1b\\)|\x1b[()][A-Z0-9]/g;
+const ANSI_RE = /\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[()][A-Z0-9]/g;
 
 function stripAnsi(line: string): string {
-  return line.replace(ANSI_RE, '');
+  return (line.length > MAX_LINE ? line.slice(0, MAX_LINE) : line).replace(ANSI_RE, '');
 }

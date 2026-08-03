@@ -29,6 +29,8 @@ interface ActivityCounters {
 
 const MAX_CHILDREN = 15;
 const CHILD_CMD_MAX = 120;
+/** /proc/<pid>/cmdline can reach megabytes; the node is broadcast every poll. */
+const NODE_CMD_MAX = 2000;
 const HISTORY_SIZE = 90;
 const IDLE_CPU_PERCENT = 1;
 const DEFAULT_IDLE_MINUTES = 5;
@@ -120,7 +122,7 @@ export class ProcessTree {
         pid: p.pid,
         ppid: p.ppid,
         name: p.name,
-        cmd: p.cmd ?? '(command line not readable: access denied)',
+        cmd: truncate(p.cmd ?? '(command line not readable: access denied)', NODE_CMD_MAX),
         harnessId,
         startedAt: p.created,
         endedAt: null,

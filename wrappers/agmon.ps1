@@ -77,11 +77,9 @@ function Format-AgmonLine($item) {
 }
 
 try {
-    if ($HarnessArgs) {
-        & $Harness @HarnessArgs 2>&1 | ForEach-Object { $line = Format-AgmonLine $_; $writer.WriteLine($line); $line }
-    } else {
-        & $Harness 2>&1 | ForEach-Object { $line = Format-AgmonLine $_; $writer.WriteLine($line); $line }
-    }
+    # Splatting an empty array passes no arguments, so this one call covers the
+    # no-args case too; a truthiness test would drop a lone empty-string arg.
+    & $Harness @HarnessArgs 2>&1 | ForEach-Object { $line = Format-AgmonLine $_; $writer.WriteLine($line); $line }
     exit $LASTEXITCODE
 } finally {
     $writer.WriteLine("[agmon] process ended at $((Get-Date).ToString('o'))")

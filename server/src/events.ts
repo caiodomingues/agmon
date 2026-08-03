@@ -35,9 +35,24 @@ const RING_SIZE = 100;
 /** Workflow subagents never emit SubagentStop, so idle ones are swept. */
 const AGENT_IDLE_MS = 5 * 60_000;
 const REPLAY_SIZE = 50;
+const REPLAY_SESSIONS = 32;
 const DETAIL_MAX = 120;
 const ENDED_RETAIN_MS = 5 * 60_000;
 const STALE_RETAIN_MS = 60 * 60_000;
+const MAX_SESSIONS = 64;
+
+/** Hooks that produce a timeline entry; anything else must not create state. */
+const KNOWN_HOOKS = new Set([
+  'SessionStart',
+  'UserPromptSubmit',
+  'PreToolUse',
+  'PostToolUse',
+  'SubagentStart',
+  'SubagentStop',
+  'Stop',
+  'SessionEnd',
+  'Notification',
+]);
 
 export class SessionRegistry {
   private sessions = new Map<string, SessionState>();
@@ -62,7 +77,7 @@ export class SessionRegistry {
     }
 
     const hookEvent = asString(body.hook_event_name);
-    if (!hookEvent) return null;
+    if (!hookEvent || !KNOWN_HOOKS.has(hookEvent)) return null;
     const state = this.ensure(sessionId, asString(body.cwd));
     this.trackAgent(state, hookEvent, body);
     const event = this.apply(state, hookEvent, body);
@@ -252,7 +267,9 @@ export class SessionRegistry {
       const byCwd = state.cwd
         ? free.find((n) => n.cwd !== null && samePath(n.cwd, state.cwd as string))
         : undefined;
-      const target = only ?? byCwd;
+      // cwd first: a session id invented by anyone able to POST would otherwise
+      // claim the single free process just by being earlier in insertion order.
+      const target = byCwd ?? only;
       if (!target) continue;
       state.resolvedPid = target.pid;
       claimed.add(target.pid);
@@ -279,13 +296,32 @@ export class SessionRegistry {
     return this.sessions.get(sessionId)?.resolvedPid ?? null;
   }
 
-  /** Recent events of every tracked session, for connection replay. */
+  /** Recent events of the most recently active sessions, for connection replay. */
   eventLog(): Record<string, AgentEvent[]> {
+    const recent = [...this.sessions]
+      .filter(([, state]) => state.events.length > 0)
+      .sort((a, b) => b[1].lastEventMs - a[1].lastEventMs)
+      .slice(0, REPLAY_SESSIONS);
     const out: Record<string, AgentEvent[]> = {};
-    for (const [id, state] of this.sessions) {
-      if (state.events.length > 0) out[id] = state.events.slice(-REPLAY_SIZE);
-    }
+    for (const [id, state] of recent) out[id] = state.events.slice(-REPLAY_SIZE);
     return out;
+  }
+
+  /**
+   * Keeps the registry bounded: sessions already ended or never correlated to a
+   * process go first, so a flood of unknown ids cannot evict the live session.
+   */
+  private evictOne(): void {
+    let oldest: [string, SessionState] | null = null;
+    let expendable: [string, SessionState] | null = null;
+    for (const entry of this.sessions) {
+      if (!oldest || entry[1].lastEventMs < oldest[1].lastEventMs) oldest = entry;
+      if (entry[1].endedAt !== null || entry[1].resolvedPid === null) {
+        if (!expendable || entry[1].lastEventMs < expendable[1].lastEventMs) expendable = entry;
+      }
+    }
+    const victim = expendable ?? oldest;
+    if (victim) this.sessions.delete(victim[0]);
   }
 
   private ensure(sessionId: string, cwd: string | null): SessionState {
@@ -313,6 +349,7 @@ export class SessionRegistry {
       events: [],
       agents: new Map(),
     };
+    if (this.sessions.size >= MAX_SESSIONS) this.evictOne();
     this.sessions.set(sessionId, state);
     return state;
   }
