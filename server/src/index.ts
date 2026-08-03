@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { execFile } from 'node:child_process';
-import { promises as fs } from 'node:fs';
+import { promises as fs, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AdmZip from 'adm-zip';
@@ -22,6 +22,8 @@ const HISTORY_WINDOW_MS = 24 * 60 * 60 * 1000;
 const HISTORY_MAX = 500;
 const LOG_ID_RE = /^[A-Za-z0-9._-]+$/;
 const EVENT_BODY_MAX = 256 * 1024;
+/** Read by hooks/lib.mjs, which tolerates roughly three missed refreshes. */
+const HEARTBEAT_INTERVAL_MS = 15_000;
 const WS_MAX_PAYLOAD = 1024 * 1024;
 const WS_MAX_CLIENTS = 32;
 /** Must match `server.port` in web/vite.config.ts, which pins it with strictPort. */
@@ -285,7 +287,44 @@ async function main(): Promise<void> {
   httpServer.listen(config.serverPort, '127.0.0.1', () => {
     console.log(`[agmon] backend at http://localhost:${config.serverPort} (ws at /ws)`);
     console.log(`[agmon] wrapper logs at ${logsDir}`);
+    startHeartbeat(path.join(dataDir, 'server.json'), config.serverPort);
   });
+}
+
+/**
+ * Publishes "the dashboard is up on this port" for the Claude Code hooks, which
+ * run in short-lived processes with no other way to find out. The file is
+ * refreshed rather than written once so that a kill -9 leaves it stale instead
+ * of pointing the hooks at a port nobody is listening on.
+ */
+function startHeartbeat(file: string, port: number): void {
+  const beat = async (): Promise<void> => {
+    try {
+      await fs.writeFile(
+        file,
+        JSON.stringify({ pid: process.pid, port, updatedAt: Date.now() }),
+        'utf8',
+      );
+    } catch {
+      // Hooks fall back to doing nothing, which is the safe direction.
+    }
+  };
+  const clear = (): void => {
+    try {
+      unlinkSync(file);
+    } catch {
+      /* already gone */
+    }
+  };
+  void beat();
+  setInterval(() => void beat(), HEARTBEAT_INTERVAL_MS).unref();
+  process.once('exit', clear);
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+    process.once(signal, () => {
+      clear();
+      process.exit(0);
+    });
+  }
 }
 
 function openLogDirCommand(

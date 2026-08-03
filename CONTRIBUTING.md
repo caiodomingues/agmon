@@ -49,6 +49,7 @@ Keep changes focused: one problem per pull request is much easier to review.
 | `web/src/graph/` | The process graph and its nodes. |
 | `web/src/panel/` | Side panel: session trace, logs, sparklines, actions. |
 | `wrappers/` | Optional log-capture wrappers and their installers. |
+| `hooks/` | Claude Code hook entry points. They are installed globally, so anything added here runs on every session on the machine: gate on `livePort()` and exit 0 on every path. |
 
 ## Adding a new agent to detect
 

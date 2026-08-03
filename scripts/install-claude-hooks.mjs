@@ -12,16 +12,16 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SETTINGS_DIR = path.join(homedir(), '.claude');
 const SETTINGS_FILE = path.join(SETTINGS_DIR, 'settings.json');
 const BACKUP_FILE = `${SETTINGS_FILE}.bak`;
-const CONFIG_FILE = path.join(ROOT, 'config', 'harnesses.json');
-const DEFAULT_PORT = 4600;
-// Matches agmon's endpoint on any port, so hooks installed under a previous
-// serverPort are still recognised and replaced instead of piling up.
-const ENDPOINT_RE = /^http:\/\/127\.0\.0\.1:\d{1,5}\/api\/events$/;
-const REPORTER = path.join(ROOT, 'hooks', 'report-session.mjs');
-const COMMAND = `node "${REPORTER}"`;
+// Releases up to 0.1.0 posted straight to the backend over http hooks. Those
+// cannot be async and report a connection failure in the transcript on every
+// event, so any leftovers must be recognised here and replaced.
+const LEGACY_ENDPOINT_RE = /^http:\/\/127\.0\.0\.1:\d{1,5}\/api\/events$/;
+const SCRIPTS = ['report-session.mjs', 'report-event.mjs'];
+const sessionCommand = `node "${path.join(ROOT, 'hooks', 'report-session.mjs')}"`;
+const eventCommand = `node "${path.join(ROOT, 'hooks', 'report-event.mjs')}"`;
 // Every event agmon's SessionRegistry understands, minus SessionStart, which
-// also needs the PID chain and therefore runs the reporter script.
-const HTTP_EVENTS = [
+// also needs the PID chain and therefore runs a script of its own.
+const FORWARDED_EVENTS = [
   'UserPromptSubmit',
   'PreToolUse',
   'PostToolUse',
@@ -38,8 +38,10 @@ const uninstall = args.has('--uninstall');
 
 function isAgmonHook(hook) {
   if (!hook || typeof hook !== 'object') return false;
-  if (hook.type === 'http') return typeof hook.url === 'string' && ENDPOINT_RE.test(hook.url);
-  if (hook.type === 'command') return typeof hook.command === 'string' && hook.command.includes('report-session.mjs');
+  if (hook.type === 'http') return typeof hook.url === 'string' && LEGACY_ENDPOINT_RE.test(hook.url);
+  if (hook.type === 'command') {
+    return typeof hook.command === 'string' && SCRIPTS.some((s) => hook.command.includes(s));
+  }
   return false;
 }
 
@@ -80,26 +82,14 @@ async function readSettings() {
   }
 }
 
-async function readPort() {
-  try {
-    const parsed = JSON.parse((await readFile(CONFIG_FILE, 'utf8')).replace(/^﻿/, ''));
-    const port = parsed?.serverPort;
-    if (Number.isInteger(port) && port > 0 && port < 65536) return port;
-  } catch {
-    // Config missing or unreadable: the default port still matches the server's.
-  }
-  return DEFAULT_PORT;
-}
-
 async function main() {
   const { settings, existed } = await readSettings();
-  const endpoint = `http://127.0.0.1:${await readPort()}/api/events`;
   const hooks =
     settings.hooks && typeof settings.hooks === 'object' && !Array.isArray(settings.hooks)
       ? { ...settings.hooks }
       : {};
 
-  const events = ['SessionStart', ...HTTP_EVENTS];
+  const events = ['SessionStart', ...FORWARDED_EVENTS];
   for (const event of events) {
     const stripped = stripEvent(hooks[event]);
     if (stripped.length > 0) hooks[event] = stripped;
@@ -107,11 +97,17 @@ async function main() {
   }
 
   if (!uninstall) {
-    // SessionStart needs the ancestor PID chain, which only a local process can
-    // read; the remaining events are posted directly by Claude Code.
-    addHook(hooks, 'SessionStart', { type: 'command', command: COMMAND, async: true, timeout: 15 });
-    for (const event of HTTP_EVENTS) {
-      addHook(hooks, event, { type: 'http', url: endpoint, timeout: 5 });
+    // Only command hooks accept `async`, and only they can stay quiet while the
+    // dashboard is closed: the scripts exit 0 whatever happens, so a session in
+    // an unrelated repo never sees a hook error.
+    addHook(hooks, 'SessionStart', {
+      type: 'command',
+      command: sessionCommand,
+      async: true,
+      timeout: 15,
+    });
+    for (const event of FORWARDED_EVENTS) {
+      addHook(hooks, event, { type: 'command', command: eventCommand, async: true, timeout: 10 });
     }
   }
 
@@ -145,7 +141,7 @@ async function main() {
     return;
   }
   console.log(`[agmon] hooks installed in ${SETTINGS_FILE}`);
-  console.log(`[agmon] events posted to ${endpoint}; start the dashboard to collect them.`);
+  console.log('[agmon] they stay idle until the dashboard is running; start it to collect events.');
   console.log('[agmon] restart running Claude Code sessions to pick up the new hooks.');
 }
 

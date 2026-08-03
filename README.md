@@ -93,7 +93,7 @@ One limitation: with stdout on a pipe, most agents detect they are not on a TTY 
 
 ## Claude Code integration (optional)
 
-Claude Code can report what it is doing through hooks. agmon ships a set of async HTTP hooks that POST a small JSON payload to `http://127.0.0.1:4600/api/events` whenever a session starts, a prompt is submitted, a tool runs, a subagent spawns or a turn ends. The hooks cost zero tokens, since nothing is added to the model context, and they run detached, so the agent never waits on the dashboard.
+Claude Code can report what it is doing through hooks. agmon ships a set of hooks that post a small JSON payload to the backend whenever a session starts, a prompt is submitted, a tool runs, a subagent spawns or a turn ends. They cost zero tokens, since nothing is added to the model context.
 
 Install them into your Claude Code settings:
 
@@ -104,6 +104,11 @@ npm run hooks:uninstall              # remove them again
 ```
 
 The installer only touches the agmon hook entries, so any hooks you already configured stay in place. Restart Claude Code afterwards so it reloads its settings.
+
+They go into `~/.claude/settings.json`, which means every Claude Code session on the machine runs them, in every repo, whether or not you are watching that one. Two properties follow from that, and both are deliberate:
+
+- **Nothing runs while the dashboard is closed.** The backend publishes `data/server.json` (pid, port, timestamp) while it is listening, and the hooks read it before doing anything else. No file, a timestamp older than 45 seconds, or a pid that is gone, and they exit without opening a connection. A `kill -9` leaves the file behind, which is why the pid is checked too.
+- **They are `async` command hooks, and every path out of them exits 0.** Claude Code never waits on them and never reports one as failed, so a session in an unrelated repo cannot be disturbed by agmon being closed, misconfigured or broken. The cost is one short-lived `node` process per event.
 
 Once a session is reporting, the graph node for that agent shows the model it is running, the tool it is executing right now, and a pulsing counter when subagents are active. The side panel adds a session block with the full model name, the number of tools executed so far, and a live feed of the last events with timestamps. Agents without the hooks installed keep working exactly as before, just without this extra detail.
 
@@ -151,6 +156,20 @@ Restart `npm run dev` after editing the config. For log capture, add a matching 
 | Method | Path | Description |
 | --- | --- | --- |
 | `GET` | `/api/export/<logId>` | Download a zip with the session's log and metadata. |
+
+## Troubleshooting
+
+**Claude Code repeats `PreToolUse:Read hook error` / `connect ECONNREFUSED 127.0.0.1:4600` on every tool call.**
+
+Hooks installed before this change were `http` hooks pointing straight at the backend. Claude Code cannot run those in the background, and it prints a notice in the transcript each time one fails to connect, so closing the dashboard turned every session on the machine into a wall of errors. They are non-blocking and nothing is actually broken, but the noise is real.
+
+Re-run the installer to replace them:
+
+```sh
+npm run hooks:install
+```
+
+Then restart the affected Claude Code sessions. `npm run hooks:uninstall` removes them entirely if you would rather not have hooks at all.
 
 ## Notes
 

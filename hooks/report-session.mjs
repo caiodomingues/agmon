@@ -1,25 +1,12 @@
 #!/usr/bin/env node
 // SessionStart hook: reports the session id together with the PID chain of the
 // process running it, so agmon can bind hook events to a node in the graph.
-// Hooks must never disturb the agent: every failure exits 0 silently.
 import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { livePort, post, readStdin, runSilently } from './lib.mjs';
 
-const CONFIG_FILE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'config', 'harnesses.json');
-const DEFAULT_PORT = 4600;
 const MAX_DEPTH = 15;
-const POST_TIMEOUT_MS = 1500;
 const PROBE_TIMEOUT_MS = 4000;
-
-async function readStdin() {
-  if (process.stdin.isTTY) return null;
-  const chunks = [];
-  for await (const chunk of process.stdin) chunks.push(chunk);
-  if (chunks.length === 0) return null;
-  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
-}
 
 function run(command, args) {
   return new Promise((resolve, reject) => {
@@ -87,47 +74,23 @@ async function collectPids() {
   return pids;
 }
 
-/** Port the dashboard listens on; anything unexpected falls back to the default. */
-async function resolvePort() {
-  try {
-    const parsed = JSON.parse((await readFile(CONFIG_FILE, 'utf8')).replace(/^﻿/, ''));
-    const port = parsed?.serverPort;
-    if (Number.isInteger(port) && port > 0 && port < 65536) return port;
-  } catch {
-    // Config missing or unreadable: never let it disturb the agent.
-  }
-  return DEFAULT_PORT;
-}
-
 async function main() {
   const hook = await readStdin();
   const sessionId = hook && typeof hook.session_id === 'string' ? hook.session_id : null;
   if (!sessionId) return;
-  const endpoint = `http://127.0.0.1:${await resolvePort()}/api/events`;
-  const pids = await collectPids();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), POST_TIMEOUT_MS);
-  try {
-    await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        agmon: 'session-pids',
-        session_id: sessionId,
-        cwd: typeof hook.cwd === 'string' ? hook.cwd : null,
-        pids,
-      }),
-      signal: controller.signal,
-    });
-  } finally {
-    clearTimeout(timer);
-  }
+  // Walking the process table costs a PowerShell spawn on Windows, so the
+  // dashboard has to be up before any of it is worth doing.
+  const port = await livePort();
+  if (port === null) return;
+  await post(port, {
+    agmon: 'session-pids',
+    session_id: sessionId,
+    cwd: typeof hook.cwd === 'string' ? hook.cwd : null,
+    pids: await collectPids(),
+  });
+  // The correlation payload carries no timeline entry, so the event itself
+  // still has to go through, and only after the pids bound it to a node.
+  await post(port, hook);
 }
 
-// Nothing here may outlive the agent's own startup.
-setTimeout(() => process.exit(0), PROBE_TIMEOUT_MS + POST_TIMEOUT_MS + 2000).unref();
-
-main().then(
-  () => process.exit(0),
-  () => process.exit(0),
-);
+runSilently(main, PROBE_TIMEOUT_MS + 3500);
