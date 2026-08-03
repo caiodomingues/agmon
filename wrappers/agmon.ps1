@@ -60,17 +60,27 @@ Write-Host "[agmon] $Harness started, logging to $logFile" -ForegroundColor Dark
 $OutputEncoding = [System.Text.Encoding]::UTF8
 
 # On PS 5.1 `2>&1` on a native exe wraps every stderr line in an ErrorRecord,
-# which with EAP=Stop kills the wrapper on the first line; Continue + "$_"
-# flattens everything to plain text. Tee-Object would write UTF-16 on PS 5.1,
-# hence the explicit UTF-8 StreamWriter.
+# which with EAP=Stop kills the wrapper on the first line. Tee-Object would
+# write UTF-16 on PS 5.1, hence the explicit UTF-8 StreamWriter.
 $ErrorActionPreference = 'Continue'
 $writer = [System.IO.StreamWriter]::new($logFile, $true, [System.Text.UTF8Encoding]::new($false))
 $writer.AutoFlush = $true
+
+# Casting an ErrorRecord of a NativeCommandError to string yields the exception
+# type name, not the stderr line the agent actually wrote.
+function Format-AgmonLine($item) {
+    if ($item -is [System.Management.Automation.ErrorRecord]) {
+        if ($item.Exception -and $item.Exception.Message) { return $item.Exception.Message }
+        return $item.ToString()
+    }
+    return "$item"
+}
+
 try {
     if ($HarnessArgs) {
-        & $Harness @HarnessArgs 2>&1 | ForEach-Object { $line = "$_"; $writer.WriteLine($line); $line }
+        & $Harness @HarnessArgs 2>&1 | ForEach-Object { $line = Format-AgmonLine $_; $writer.WriteLine($line); $line }
     } else {
-        & $Harness 2>&1 | ForEach-Object { $line = "$_"; $writer.WriteLine($line); $line }
+        & $Harness 2>&1 | ForEach-Object { $line = Format-AgmonLine $_; $writer.WriteLine($line); $line }
     }
     exit $LASTEXITCODE
 } finally {

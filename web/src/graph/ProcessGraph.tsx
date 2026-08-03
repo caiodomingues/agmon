@@ -4,12 +4,21 @@ import type { Edge, Node } from 'reactflow';
 import 'reactflow/dist/style.css';
 import dagre from '@dagrejs/dagre';
 import type { HarnessDef, ProcessNode } from '../types';
-import { HarnessNode, type HarnessNodeData } from './HarnessNode';
+import { HarnessNode, MAX_AGENT_ROWS, type HarnessNodeData } from './HarnessNode';
 
 const NODE_TYPES = { harness: HarnessNode };
 const NODE_W = 230;
 const NODE_H = 92;
+const AGENT_ROW_H = 17;
 const NEW_MS = 3000;
+
+/** The subagent list grows the node, and dagre needs that before layout. */
+function nodeHeight(node: ProcessNode): number {
+  const agents = node.endedAt ? 0 : (node.session?.agents.length ?? 0);
+  if (agents === 0) return NODE_H;
+  const rows = Math.min(agents, MAX_AGENT_ROWS) + (agents > MAX_AGENT_ROWS ? 1 : 0);
+  return NODE_H + rows * AGENT_ROW_H + 6;
+}
 
 export interface SessionExtras {
   kinds: string[];
@@ -80,7 +89,7 @@ function buildGraph(
   g.setDefaultEdgeLabel(() => ({}));
 
   const keys = new Set(processes.map((p) => p.key));
-  for (const p of processes) g.setNode(p.key, { width: NODE_W, height: NODE_H });
+  for (const p of processes) g.setNode(p.key, { width: NODE_W, height: nodeHeight(p) });
   for (const p of processes) {
     if (p.parentKey && keys.has(p.parentKey)) g.setEdge(p.parentKey, p.key);
   }
@@ -93,7 +102,7 @@ function buildGraph(
     return {
       id: p.key,
       type: 'harness',
-      position: { x: pos.x - NODE_W / 2, y: pos.y - NODE_H / 2 },
+      position: { x: pos.x - NODE_W / 2, y: pos.y - nodeHeight(p) / 2 },
       data: {
         proc: p,
         harness: harnessById.get(p.harnessId),

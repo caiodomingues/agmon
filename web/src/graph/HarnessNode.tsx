@@ -35,7 +35,8 @@ const RHYTHM_DOT: Record<string, string> = {
 const SPARK_W = 56;
 const SPARK_H = 14;
 const SPARK_POINTS = 30;
-const MAX_SATELLITES = 6;
+/** Rows beyond this collapse into a "+N" line; keep in sync with nodeHeight(). */
+export const MAX_AGENT_ROWS = 4;
 
 function sparkPoints(history: number[]): string {
   const pts = history.slice(-SPARK_POINTS);
@@ -67,7 +68,9 @@ export const HarnessNode = memo(function HarnessNode({ data }: NodeProps<Harness
   const session = proc.session;
   const model = shortModel(session?.model ?? null);
   const color = harness?.color ?? '#888';
-  const satellites = alive && session ? Math.min(session.activeSubagents, MAX_SATELLITES) : 0;
+  const agents = alive && session ? session.agents : [];
+  const shownAgents = agents.slice(0, MAX_AGENT_ROWS);
+  const hiddenAgents = agents.length - shownAgents.length;
 
   return (
     <div
@@ -83,20 +86,6 @@ export const HarnessNode = memo(function HarnessNode({ data }: NodeProps<Harness
         borderLeftColor: color,
       } as CSSProperties}
     >
-      {satellites > 0 && (
-        <div className="hnode-orbit" aria-hidden>
-          {Array.from({ length: satellites }, (_, i) => (
-            <span
-              key={i}
-              className="hnode-satellite"
-              style={{
-                background: color,
-                animationDelay: `${(i * -3.2) / satellites}s`,
-              }}
-            />
-          ))}
-        </div>
-      )}
       <Handle type="target" position={Position.Top} className="opacity-0" />
       <div className="flex items-center gap-1.5 text-[13px] font-semibold" style={{ color }}>
         {harness?.label ?? proc.harnessId}
@@ -187,6 +176,30 @@ export const HarnessNode = memo(function HarnessNode({ data }: NodeProps<Harness
               </span>
             )}
           </div>
+          {agents.length > 0 && (
+            <div className="mt-1 rounded-md border bg-background/60">
+              {shownAgents.map((a) => (
+                <div
+                  key={a.id}
+                  className="flex items-center gap-1 border-b px-1.5 py-[3px] text-[10px] last:border-b-0"
+                  title={a.tool ? `${a.type} · ${a.tool}` : a.type}
+                >
+                  <span className="size-[5px] shrink-0 rounded-full bg-amber-500" />
+                  <span className="min-w-0 flex-1 truncate text-muted-foreground">{a.type}</span>
+                  {a.tool && (
+                    <span className="shrink-0 truncate font-mono" style={{ color }}>
+                      {a.tool}
+                    </span>
+                  )}
+                </div>
+              ))}
+              {hiddenAgents > 0 && (
+                <div className="px-1.5 py-[3px] text-[10px] text-muted-foreground">
+                  {t('node.moreAgents', { count: hiddenAgents })}
+                </div>
+              )}
+            </div>
+          )}
           <div className="flex min-h-[13px] items-center gap-1 text-[10px]" style={{ color }}>
             {session.currentTool ? (
               <>

@@ -53,6 +53,7 @@ export const en = {
   'session.currentTool': '{tool} · {elapsed}',
   'session.noEvents': 'no events yet',
   'node.parallel': '{count} agents in parallel',
+  'node.moreAgents': '+{count} more',
   'node.loop': 'prompts on a regular cadence (every {period})',
 
   'event.session-start': 'session started',
